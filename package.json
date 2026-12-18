@@ -1,0 +1,50 @@
+{
+  "name": "dsh-image-gen",
+  "version": "1.1.0",
+  "private": true,
+  "description": "图片创作 · 在 DeepSeek Harness 侧边栏和会话里使用 GPT Image、MiniMax、Seedream、万相及兼容服务。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "docs/narrow.png",
+    "docs/conversation.png",
+    "docs/connection.png",
+    "docs/attachment.png"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.js",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "image-generation",
+    "seedream",
+    "wan",
+    "minimax",
+    "gpt-image"
+  ]
+}

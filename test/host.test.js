@@ -1,0 +1,557 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readFile, mkdtemp, rm, readdir, rename } from 'node:fs/promises'
+
+import { join } from 'node:path'
+import { createService } from '../lib/service.js'
+import { definitions } from '../lib/tools.js'
+import { handlerFor } from '../lib/http.js'
+import { PREFIX, GENERATE, NODE } from '../lib/catalog.js'
+import { decode } from '../lib/images.js'
+import { apply } from '../index.js'
+
+const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+const prompt = '提示词：测试\n第二行 <script>不渲染</script>'
+const sample = { data: [{ b64_json: b64 }] }
+const key = 'sk-very-private'
+const base = 'https://mock.test/v1'
+const response = (body) => Response.json(body)
+const prefs = { action: 'save', name: '中转 A', kind: 'relay', base, models: ['custom'], key }
+async function fixture(t, over = {}, setup = {}) {
+  const root = await mkdtemp(join(import.meta.dirname, '.ig-test-'))
+  const records = new Map()
+  const requests = []
+  const ctx = {
+    credentials: {
+      async set(k, v) {
+        records.set(k, v)
+      },
+      async resolve(k) {
+        return { value: records.get(k) }
+      },
+      async unset(k) {
+        records.delete(k)
+      },
+    },
+  }
+  const create = () =>
+    createService(ctx, {
+      root,
+      pollMs: 1,
+      fetcher: async (url, o) => {
+        requests.push([url, o])
+        return response(sample)
+      },
+      ...setup,
+    })
+  const service = create()
+  const state = await service.connections.update({ ...prefs, ...over })
+  const profile = state.profiles[0]
+  const [models, tool] = definitions(service)
+  const asks = []
+  const approval = {
+    async request(query) {
+      asks.push(query)
+      return 'allowed-once'
+    },
+  }
+  const exec = { callId: 'call1', agent: { ctx: { get: () => approval } }, signal: new AbortController().signal }
+  const manual = (input, signal) => service.generate({ prompt, ...input }, { revision: profile.revision, signal })
+  t.after(async () => {
+    service.dispose()
+    // Windows 偶尔延迟释放子目录，短暂重试以免清理时误报 ENOTEMPTY。
+    await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  })
+  return { service, create, records, root, requests, profile, models, tool, asks, approval, exec, manual }
+}
+async function listen(t, handler) {
+  const server = createServer(handler)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.close(resolve)
+        server.closeAllConnections()
+      })
+  )
+  return 'http://127.0.0.1:' + server.address().port
+}
+test('宿主注册两项工具与需要鉴权的专属路由，卸载回收', () => {
+  const registered = [],
+    routes = [],
+    cleanup = []
+  const ctx = {
+    credentials: {},
+    effect: (f) => cleanup.push(f()),
+    inject: (_, f) => f(ctx),
+    tools: { register: (t) => registered.push(t.name) },
+    webServer: {
+      register: (r) => {
+        routes.push(r)
+        return () => {}
+      },
+    },
+  }
+  apply(ctx)
+  assert.deepEqual(registered, ['image_gen_models', GENERATE])
+  assert.equal(routes[0].auth, 'required')
+  assert.equal(routes[0].path, PREFIX)
+  cleanup.forEach((f) => f())
+})
+test('批准前禁止访问参考链接及生成，拒绝、无服务、取消和未知授权均关闭', async (t) => {
+  let downloads = 0
+  const f = await fixture(
+    t,
+    {},
+    {
+      loadURL: async () => {
+        downloads++
+        return decode(b64)
+      },
+    }
+  )
+  for (const outcome of ['allowed', 'rejected', 'unavailable', 'cancelled', true, undefined]) {
+    f.approval.request = async () => outcome
+    await assert.rejects(f.tool.execute({ prompt, images: ['https://cdn.example/test.png'] }, f.exec))
+  }
+  await assert.rejects(f.tool.execute({ prompt }, { agent: {} }))
+  const ctrl = new AbortController()
+  f.approval.request = async () => {
+    ctrl.abort()
+    return 'allowed-once'
+  }
+  await assert.rejects(f.tool.execute({ prompt }, { ...f.exec, signal: ctrl.signal }))
+  assert.equal(downloads, 0)
+  assert.equal(f.requests.length, 0)
+})
+test('一次同意仅提交一次，模型和会话不收到密钥、链接及 Base64', async (t) => {
+  const f = await fixture(t)
+  const args = { prompt, quality: 'high', n: 1 }
+  const outcome = await f.tool.execute(args, f.exec)
+  const output = f.tool.output
+  const meta = output.presentationMeta(args, outcome)
+  assert.equal(meta.kind, NODE)
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.requests[0][1].headers.Authorization, 'Bearer ' + key)
+  assert.equal(f.requests[0][1].redirect, 'error')
+  assert.equal(f.asks[0].toolName, GENERATE)
+  assert.ok(f.asks[0].reason.endsWith(prompt))
+  assert.ok(f.asks[0].reason.includes(base))
+  const exposed = JSON.stringify([outcome, meta, output.render(args, outcome), await f.models.execute({})])
+  for (const secret of [key, base, b64]) assert.ok(!exposed.includes(secret))
+  const next = f.create()
+  const [job] = (await next.gallery.page()).items
+  assert.equal(job.opts.prompt, prompt)
+  assert.equal((await next.gallery.image(meta.images[0].id)).bytes.toString('base64'), b64)
+  await f.tool.execute({ prompt, images: ['asset:' + meta.images[0].id] }, f.exec)
+  assert.equal(f.asks.length, 2)
+  assert.ok(f.requests[1][1].body instanceof FormData)
+  await next.remove(job.id)
+  await assert.rejects(next.gallery.image(meta.images[0].id))
+  await assert.rejects(next.gallery.image('../connections.json'))
+  next.dispose()
+})
+test('附件预览只在审批过程中开放，工具不接受本地路径', async (t) => {
+  const f = await fixture(t)
+  const ref = { attachmentId: 'session-image' }
+  f.exec.agent.session = {
+    deriveMessages: () => [
+      { role: 'user', source: { kind: 'user' }, content: [{ type: 'image', attachment: ref }] },
+    ],
+  }
+  f.exec.agent.ctx.get = (name) =>
+    name === 'approval'
+      ? f.approval
+      : {
+          readImage: async (item) => {
+            assert.equal(item, ref)
+            return { data: Buffer.from(b64, 'base64') }
+          },
+        }
+  let token
+  f.approval.request = async ({ reason }) => {
+    token = JSON.parse(reason.split('\n')[1]).refs[0].token
+    assert.equal(f.service.preview(token).ext, 'png')
+    assert.ok(!reason.includes(b64))
+    return 'allowed-once'
+  }
+  await f.tool.execute({ prompt, images: ['attachment:1'] }, f.exec)
+  assert.throws(() => f.service.preview(token))
+  for (const value of ['file:///test.png', 'D:\\secrets.png', 'attachment:2', 'data:image/png;base64,' + b64])
+    await assert.rejects(f.tool.execute({ prompt, images: [value] }, f.exec))
+  assert.equal(f.requests.length, 1)
+})
+test('读取站点模型时不保存草稿，换站不复用旧凭据', async (t) => {
+  const calls = []
+  const f = await fixture(
+    t,
+    {},
+    {
+      fetcher: async (url, r) => {
+        calls.push([url, r.headers.Authorization])
+        return response({ data: [{ id: 'image-new' }, 'image-new', null, '<div>'] })
+      },
+    }
+  )
+  const draft = { ...f.profile, base: 'https://another.example/v1' }
+  await assert.rejects(f.service.models({ draft }), /更改/)
+  assert.equal(calls.length, 0)
+  assert.deepEqual(await f.service.models({ draft: { ...draft, key: 'other' } }), ['image-new'])
+  assert.deepEqual(calls, [['https://another.example/v1/models', 'Bearer other']])
+  assert.deepEqual([...f.records.values()], [key])
+  assert.equal((await f.service.connections.list()).profiles[0].base, base)
+})
+test('跨站密钥隔离、默认连接切换和删除', async (t) => {
+  const f = await fixture(t)
+  const state = await f.service.connections.update({
+    ...prefs,
+    name: 'B',
+    kind: 'gemini',
+    auth: 'google',
+    models: ['new-1'],
+    key: 'second',
+  })
+  const second = state.profiles[1]
+  await f.service.connections.update({ ...second, action: 'default' })
+  const chosen = await f.service.connections.resolve()
+  assert.equal(chosen.key, 'second')
+  assert.equal(chosen.model, 'new-1')
+  await f.service.connections.update({ ...second, action: 'remove' })
+  assert.equal((await f.service.connections.resolve()).key, key)
+  assert.deepEqual([...f.records.values()], [key])
+})
+test('工具的蒙版与首图一并审批，审批后提交 PNG 表单', async (t) => {
+  const f = await fixture(t)
+  await f.service.gallery.init()
+  const item = await f.service.gallery.save(decode(b64))
+  const img = 'asset:' + item.id
+  await f.tool.execute({ prompt, images: [img], mask: img }, f.exec)
+  assert.match(f.asks[0].reason, /编辑蒙版/)
+  assert.equal(f.requests[0][1].body.get('mask').type, 'image/png')
+  await assert.rejects(f.tool.execute({ prompt, mask: img }, f.exec), /蒙版/)
+  assert.equal(f.asks.length, 1)
+  assert.equal(f.requests.length, 1)
+})
+test('MiniMax 侧栏与工具按同一规则直取 Base64，保留逐次审批且不自动重试', async (t) => {
+  const calls = []
+  let downloads = 0
+  const f = await fixture(
+    t,
+    {
+      kind: 'minimax',
+      base: 'https://api.minimax.cn/v1',
+      models: ['MiniMax-H3-Image', 'image-01'],
+    },
+    {
+      fetcher: async (_, req) => {
+        const body = JSON.parse(req.body)
+        calls.push(body.response_format)
+        if (body.response_format === 'url')
+          return response({ data: [{ url: 'https://filecdn.minimax.chat/test' }] })
+        return response(body.model === 'image-01' ? { data: { image_base64: [b64] } } : sample)
+      },
+      loadURL: async (_, signal, base, kind) => {
+        downloads++
+        assert.equal(base, 'https://api.minimax.cn/v1')
+        assert.equal(kind, 'minimax')
+        throw new Error('模拟下载失败')
+      },
+    }
+  )
+  assert.ok((await f.manual({})).images[0].id)
+  assert.ok((await f.manual({ model: 'image-01' })).images[0].id)
+  assert.ok((await f.tool.execute({ prompt }, f.exec)).images[0].id)
+  assert.equal(f.asks.length, 1)
+  assert.match(f.asks[0].reason, /"response_format":"b64_json"/)
+  assert.equal(downloads, 0)
+  await assert.rejects(f.manual({ response_format: 'url' }), /下载/)
+  assert.equal(downloads, 1)
+  assert.deepEqual(calls, ['b64_json', 'base64', 'b64_json', 'url'])
+})
+test('审批快照与变化检测，修改地址必须重填密钥', async (t) => {
+  const f = await fixture(t)
+  const edit = { action: 'save', ...f.profile }
+  await assert.rejects(f.service.connections.update({ ...edit, base: 'https://new.example/v1' }), /输入密钥/)
+  f.approval.request = async () => {
+    await f.service.connections.update({ ...edit, key: 'sk-new-test' })
+    return 'allowed-once'
+  }
+  await assert.rejects(f.tool.execute({ prompt }, f.exec), /变更/)
+  await assert.rejects(f.manual({}), /更新/)
+  assert.equal(f.requests.length, 0)
+  const stored = await readFile(join(f.root, 'connections.json'), 'utf8')
+  assert.ok(!stored.includes(key) && !stored.includes('sk-new-test'))
+  assert.deepEqual([...f.records.values()], ['sk-new-test'])
+  await assert.rejects(f.service.connections.update(edit), /已变化/)
+})
+test('上游错误不暴露密钥，部分成功仍保存，提示可见', async (t) => {
+  let fail = true
+  const f = await fixture(
+    t,
+    {},
+    {
+      fetcher: async () =>
+        fail
+          ? Response.json({ error: { message: 'error ' + key + ' https://img.test?sig=12345' } }, { status: 400 })
+          : response({ data: [{ b64_json: b64 }, { error: 'bad' }, { b64_json: 'invalid' }] }),
+    }
+  )
+  await assert.rejects(
+    f.manual({}),
+    (e) => e.message.includes('400') && !e.message.includes(key) && !e.message.includes('12345')
+  )
+  fail = false
+  const result = await f.manual({ n: 3 })
+  assert.ok(result.images[0].id)
+  assert.ok(result.images[1].error && result.images[2].error && result.notice)
+})
+test('真实本机 HTTP 中转、发现模型、图片 URL 无凭据下载、二进制图片响应', async (t) => {
+  const calls = []
+  const origin = await listen(t, (req, res) => {
+    calls.push([req.method, req.url, req.headers['x-api-key']])
+    if (req.url === '/v1/models') return res.end(JSON.stringify({ data: [{ id: 'custom' }] }))
+    if (req.url === '/result' || calls.length > 3) {
+      res.setHeader('Content-Type', 'image/png')
+      return res.end(Buffer.from(b64, 'base64'))
+    }
+    res.end(JSON.stringify({ data: [{ url: origin + '/result' }] }))
+  })
+  const f = await fixture(t, { auth: 'xkey', base: origin }, { fetcher: fetch })
+  assert.deepEqual(await f.service.models({ id: f.profile.id }), ['custom'])
+  assert.ok((await f.manual({})).images[0].id)
+  assert.ok((await f.manual({})).images[0].id)
+  assert.deepEqual(calls, [
+    ['GET', '/v1/models', key],
+    ['POST', '/v1/images/generations', key],
+    ['GET', '/result', undefined],
+    ['POST', '/v1/images/generations', key],
+  ])
+})
+test('万相中断后从历史恢复，轮询只 GET 不重复提交', async (t) => {
+  const calls = []
+  const f = await fixture(
+    t,
+    { kind: 'wan', models: ['wan2.6-t2i'] },
+    {
+      fetcher: async (url, r) => {
+        calls.push([url, r.method])
+        if (calls.length === 1) {
+          assert.equal(r.headers['X-DashScope-Async'], 'enable')
+          return response({ output: { task_id: 'demo-123', task_status: 'PENDING' } })
+        }
+        if (calls.length === 2) throw new Error('interrupted')
+        return response({
+          output:
+            calls.length === 3
+              ? { task_status: 'RUNNING' }
+              : { task_status: 'SUCCEEDED', results: [{ b64_json: b64 }] },
+        })
+      },
+    }
+  )
+  const original = (await f.service.gallery.setDirectory(join(f.root, 'wan-old'))).directory
+  await assert.rejects(f.manual({ async: true }), /demo-123/)
+  const [job] = (await f.service.gallery.page()).items
+  assert.equal(job.responses.length, 1)
+  assert.match((await f.service.gallery.responses.read(job, 'submit')).body.toString(), /demo-123/)
+  await f.service.gallery.setDirectory(join(f.root, 'wan-other'))
+  const restored = f.create()
+  const result = await restored.resume(job.id)
+  assert.ok(result.images[0].id && !result.task)
+  assert.equal(result.directory, original)
+  assert.equal(result.error, undefined)
+  assert.equal((await readdir(original)).length, 1)
+  assert.deepEqual(
+    result.responses.map((r) => r.stage),
+    ['submit', 'query']
+  )
+  assert.match((await restored.gallery.responses.read(result, 'query')).body.toString(), /SUCCEEDED/)
+  assert.equal((await readdir(join(f.root, 'responses'))).length, 2)
+  await assert.rejects(restored.resume(job.id), /已完成/)
+  assert.equal(calls.filter((c) => c[1] === 'POST').length, 1)
+  assert.ok(calls.slice(1).every(([url]) => url === base + '/tasks/demo-123'))
+  restored.dispose()
+})
+
+test('会话与侧栏共用目录，在途更改不影响当前批次，响应和路径不进入模型', async (t) => {
+  let f
+  f = await fixture(
+    t,
+    {},
+    {
+      fetcher: async () => {
+        await f.service.gallery.setDirectory(join(f.root, 'next'))
+        return response({ data: [{ b64_json: b64 }, { b64_json: b64 }], some_provider_field: 'private metadata' })
+      },
+    }
+  )
+  const location = (await f.service.gallery.setDirectory(join(f.root, 'first'))).directory
+  const result = await f.manual({ n: 2 })
+  assert.equal(result.directory, location)
+  assert.deepEqual((await readdir(location)).sort(), result.images.map((i) => i.name).sort())
+  const args = { prompt }
+  const tool = await f.tool.execute(args, f.exec)
+  const meta = f.tool.output.presentationMeta(args, tool)
+  assert.equal((await readdir(join(f.root, 'next'))).length, 1)
+  const job = await f.create().gallery.get(meta.responseId)
+  const payload = await f.service.gallery.responses.read(job, 'submit')
+  assert.match(payload.body.toString(), /private metadata/)
+  const exposed = JSON.stringify([meta, tool, f.tool.output.render(args, tool)])
+  for (const secret of [b64, 'private metadata', JSON.stringify(f.root).slice(1, -1), key])
+    assert.ok(!exposed.includes(secret))
+  assert.ok(!JSON.stringify(await f.service.gallery.page()).includes(b64))
+})
+
+test('目标文件夹消失时在提交前阻止生成', async (t) => {
+  const f = await fixture(t)
+  const directory = join(f.root, 'gone')
+  await f.service.gallery.setDirectory(directory)
+  await rename(directory, join(f.root, 'moved'))
+  await assert.rejects(f.manual({}), /目录不可用/)
+  assert.equal(f.requests.length, 0)
+})
+
+test('响应归档不成功时仍交付已经生成的图片', async (t) => {
+  const f = await fixture(t)
+  f.service.gallery.responses.save = async () => {
+    throw new Error('写入失败')
+  }
+  const job = await f.manual({})
+  assert.ok(job.images[0].id)
+  assert.match(job.responseWarning, /原始响应/)
+  assert.equal(f.requests.length, 1)
+})
+
+test('图片下载受阻时仍能查看原链接，工具只提示从历史获取，不自动重试', async (t) => {
+  const sig = 'https://cdn.example/test.jpg?token=123456&sign=keep'
+  let submitted = 0
+  const f = await fixture(
+    t,
+    {},
+    {
+      fetcher: async () => {
+        submitted++
+        return response({ data: [{ url: sig }] })
+      },
+      loadURL: async () => {
+        throw new Error('下载网络错误')
+      },
+    }
+  )
+  await assert.rejects(
+    f.tool.execute({ prompt }, f.exec),
+    (e) => e.message.includes('历史') && !e.message.includes(sig)
+  )
+  assert.equal(submitted, 1)
+  const [job] = (await f.create().gallery.page()).items
+  assert.match(job.error, /下载/)
+  assert.ok(!JSON.stringify(job).includes(sig))
+  const { body } = await f.service.gallery.responses.read(job, 'submit')
+  assert.equal(JSON.parse(body).data[0].url, sig)
+})
+
+test('HTTP 失败和非 JSON 响应可查，文本只以下载附件提供，删除后不可再读', async (t) => {
+  const html = '<html><script>alert("test")</script></html>\n'
+  const failJSON = JSON.stringify({
+    error: { message: 'denied ' + key },
+    authorization: 'Bearer test-value',
+    api_key: 'another',
+    id: 'trace123',
+  })
+  const replies = [
+    new Response(failJSON, { status: 403, headers: { 'Content-Type': 'application/json' } }),
+    new Response(html, { headers: { 'Content-Type': 'text/html' } }),
+  ]
+  const f = await fixture(t, {}, { fetcher: async () => replies.shift() })
+  const handler = handlerFor(f.service)
+  const origin = await listen(t, (req, res) =>
+    handler(req, res, { principal: { kind: req.headers['x-role'] || 'owner' } })
+  )
+  const root = origin + PREFIX
+  const headers = { cookie: 'dsh-desktop-session=' + 's'.repeat(43), 'content-type': 'application/json' }
+  const post = (path, data) => fetch(root + '/' + path, { method: 'POST', headers, body: JSON.stringify(data) })
+  const stored = await (await post('storage', { directory: join(f.root, '导出目录') })).json()
+  assert.equal((await (await fetch(root + '/config', { headers })).json()).directory, stored.directory)
+  const rejected = await fetch(root + '/storage', {
+    method: 'POST',
+    headers: { ...headers, 'x-role': 'peer' },
+    body: '{"directory":""}',
+  })
+  assert.equal(rejected.status, 403)
+  for (const status of [403, 200]) {
+    const res = await post('generate', {
+      revision: f.profile.revision,
+      input: { prompt },
+      requestId: crypto.randomUUID(),
+    })
+    assert.equal(res.status, 502)
+    const { recordId } = await res.json()
+    assert.ok(recordId)
+    const url = root + '/responses/' + recordId
+    const meta = await (await fetch(url, { headers })).json()
+    assert.equal(meta.responses[0].status, status)
+    assert.equal(meta.responses[0].redacted, status === 403)
+    assert.equal((await fetch(url + '/submit', { headers: { ...headers, 'x-role': 'peer' } })).status, 403)
+    assert.equal((await fetch(url + '/other', { headers })).status, 404)
+    const raw = await fetch(url + '/submit', { headers })
+    assert.equal(raw.headers.get('content-type'), 'application/octet-stream')
+    assert.match(raw.headers.get('content-disposition'), /^attachment;/)
+    assert.equal(raw.headers.get('x-content-type-options'), 'nosniff')
+    const text = await raw.text()
+    if (status === 403) {
+      for (const value of [key, 'test-value', 'another']) assert.ok(!text.includes(value))
+      assert.equal(JSON.parse(text).id, 'trace123')
+    } else assert.equal(text, html)
+    assert.ok((await post('remove', { id: recordId })).ok)
+    assert.equal((await fetch(url + '/submit', { headers })).status, 404)
+    assert.deepEqual(await readdir(join(f.root, 'responses')), [])
+  }
+})
+
+test('二进制及带空白的 JSON 原文保留原有字节', async (t) => {
+  const json = Buffer.from('   ' + JSON.stringify(sample, null, 2) + '\n')
+  for (const [type, bytes] of [
+    ['image/png', Buffer.from(b64, 'base64')],
+    ['application/json', json],
+  ]) {
+    const f = await fixture(
+      t,
+      {},
+      { fetcher: async () => new Response(bytes, { headers: { 'content-type': type } }) }
+    )
+    const job = await f.manual({})
+    const { body, info } = await f.service.gallery.responses.read(job, 'submit')
+    assert.deepEqual(body, bytes)
+    assert.equal(info.binary, type === 'image/png')
+    assert.equal(info.type, type)
+  }
+})
+test('浏览器接口校验本机所有者、请求来源、重复提交及受控媒体读取', async (t) => {
+  const f = await fixture(t)
+  const handler = handlerFor(f.service)
+  const origin = await listen(t, (req, res) =>
+    handler(req, res, { principal: { kind: req.headers['x-role'] || 'owner' } })
+  )
+  const url = origin + PREFIX
+  const headers = { cookie: 'dsh-desktop-session=' + 'x'.repeat(43), 'content-type': 'application/json' }
+  for (const bad of [
+    { cookie: '' },
+    { 'x-role': 'peer' },
+    { authorization: 'Bearer dummy' },
+    { origin: 'https://foreign.test' },
+  ]) {
+    assert.equal((await fetch(url + '/config', { headers: { ...headers, ...bad } })).status, 403)
+  }
+  const config = await (await fetch(url + '/config', { headers })).json()
+  assert.ok(!JSON.stringify(config).includes(key))
+  const body = JSON.stringify({ revision: f.profile.revision, input: { prompt }, requestId: crypto.randomUUID() })
+  const send = () => fetch(url + '/generate', { method: 'POST', headers, body })
+  const [a, b] = await Promise.all([send(), send()])
+  assert.deepEqual([a.status, b.status].sort(), [200, 409])
+  const job = await (a.ok ? a : b).json()
+  const media = await fetch(url + '/media/' + job.images[0].id, { headers })
+  assert.equal(media.headers.get('content-type'), 'image/png')
+  assert.equal(Buffer.from(await media.arrayBuffer()).toString('base64'), b64)
+  assert.equal(f.requests.length, 1)
+})
