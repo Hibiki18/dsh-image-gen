@@ -7,7 +7,7 @@
 <p align="center">在 DeepSeek Harness 的右侧栏生成和编辑图片，也可以让对话中的助手拟好提示词，由你确认后再生成。</p>
 
 <p align="center">
-  <a href="https://github.com/Hibiki18/dsh-image-gen/releases/download/v1.1.0/dsh-image-gen-1.1.0.tgz"><strong>下载 v1.1.0 安装包</strong></a> ·
+  <a href="https://github.com/Hibiki18/dsh-image-gen/releases"><strong>查看发布的安装包</strong></a> ·
   <a href="#安装">安装</a> ·
   <a href="#连接图片模型">连接图片模型</a> ·
   <a href="#在会话里生图">会话生图</a> ·
@@ -27,7 +27,7 @@
 
 面向 Windows 上的 DeepSeek Harness 桌面版及本机 Web 版，适配版本为 `0.3.0-rc.3`。安装包内已包含编译好的前端，无需单独安装 Node.js。使用前请准备图片服务的 API Key。
 
-1. **下载并解压。** 从 [Releases](https://github.com/Hibiki18/dsh-image-gen/releases/latest) 下载 `dsh-image-gen-1.1.0.tgz`，解压到固定目录。如果第一次解压得到 `.tar` 文件，再解压一次。
+1. **下载并解压。** 从 [Releases](https://github.com/Hibiki18/dsh-image-gen/releases/latest) 下载对应版本的 `dsh-image-gen-*.tgz`，解压到固定目录。如果第一次解压得到 `.tar` 文件，再解压一次。
 2. **添加插件。** 打开 DSH 的 **插件 → 添加插件 → 本地文件夹**，选择解压后的 `package` 文件夹。选中的目录里应直接包含 `package.json`、`index.js`、`client.js` 和 `cordis.patch.yml`。使用源码 ZIP 时选择包含这些文件的仓库根目录。
 3. **启用并重启。** 启用 `dsh-image-gen`，从系统托盘完全退出 DSH，再重新打开。请保留安装目录，DSH 通过本地链接加载插件。
 4. **打开图片创作。** 在会话右上角展开右侧栏，新建标签页并选择 **图片创作**。已有会话也可点击输入区下方的 **生图**。
@@ -104,6 +104,21 @@ $folder = (Get-Location).Path.Replace('\', '/')
   <img src="docs/attachment.png" width="680" alt="会话审批卡片展示目标站点、模型、完整提示词和参考图，底部有拒绝与批准按钮">
 </p>
 
+### 内置 imagegen 技能
+
+1.2.0 起，插件会在支持技能的 DSH 中注册 `imagegen`。日常直接说“帮我画……”即可，是否自动加载取决于会话模型及可用工具。要明确启用，在消息里输入 `/imagegen`，后面留一个空格再写需求。无需另装技能、配置第二个模型或把提示词转给其他服务。
+
+> /imagegen 参考这两张立绘，画她们在夕阳下放学回家的横向插画。只参考造型，动作重新设计。
+
+> /imagegen 只改刚才第二张里握书的手，保留人物表情、镜头、线条和配色。
+
+> /imagegen 只帮我整理海报提示词，标题逐字写“夏日航线”，先别生成。
+
+- 会话模型按任务区分新图、参考创作和局部编辑。简短要求会适度补足构图、视角和动作，明确要求“原样使用提示词”时按原文提交。多图按实际发送顺序在提示词中说明用途，审批卡可核对图号与附件号。
+- 只整理提示词时无需提交图片请求。要出图时仍由你批准，再发到选定连接。侧栏直接生成沿用输入框原文。厂商自己的增强选项和会话技能各自独立。
+- 聊天助手默认只收到结果编号和状态。继续修图可以指定上次结果，需要助手观察成图时请把图片附给支持视觉的聊天模型。跨消息重画若仍需原始附件，请重新附图。
+- 技能正文在 [skills/imagegen/SKILL.md](skills/imagegen/SKILL.md)。宿主未启用技能注册表或技能工具时，原有生图工具与侧栏仍可用。若已有同名项目或用户技能，DSH 优先使用它们。
+
 如果同时启用了其他生图工具，可在消息里点名 `image_gen_generate`。想先了解可用模型，可以让助手调用 `image_gen_models`，它只读取本机配置。
 
 <details>
@@ -111,7 +126,7 @@ $folder = (Get-Location).Path.Replace('\', '/')
 
 | 工具 | 用法 |
 | --- | --- |
-| `image_gen_models` | 可传 `profile` 和 `model`，查询已配置的连接及模型选项。 |
+| `image_gen_models` | 可传 `profile`、`model`、参考图数量 `ref_count`（不含蒙版）和连续组图开关 `sequential`。每个连接只显示首个匹配模型的详细参数。 |
 | `image_gen_generate` | 必填 `prompt`。可传 `profile`、`model`、`n`、`images`、`mask` 和当前协议支持的其他参数。 |
 
 ```json

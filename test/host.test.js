@@ -77,14 +77,85 @@ async function listen(t, handler) {
   )
   return 'http://127.0.0.1:' + server.address().port
 }
-test('宿主注册两项工具与需要鉴权的专属路由，卸载回收', () => {
+test('内置 imagegen 由技能目录发现，支持模型与手动加载，正文不进入目录', async () => {
+  let provider
+  const ctx = {
+    credentials: {},
+    effect: (f) => f(),
+    inject: (deps, f) => { if (deps.includes('skills')) f(ctx) },
+    skills: { registerProvider: (create) => { provider = create() } },
+  }
+  apply(ctx)
+  const [entry] = await provider.list()
+  assert.equal(entry.name, 'imagegen')
+  assert.equal(entry.provider, provider.name)
+  assert.equal(entry.source, 'bundled')
+  assert.equal(entry.rank, 600)
+  assert.deepEqual(entry.invocation, { modelInvocable: true, userInvocable: true })
+  assert.ok(entry.description && !entry.content)
+  assert.equal(await provider.get({ locator: 'other' }), undefined)
+  const skill = await provider.get(entry)
+  const markdown = (await readFile(entry.path, 'utf8')).replaceAll('\r\n', '\n')
+  assert.equal(markdown.trim(), '---\nname: ' + entry.name + '\ndescription: ' + entry.description + '\n---\n\n' + skill.content)
+  // 技能里提到的每个插件工具都能在同一版本找到。
+  const tools = new Set(definitions({}).map(({ name }) => name))
+  assert.deepEqual(new Set(skill.content.match(/image_gen_\w+/g)), tools)
+})
+
+test('按参考图数量和组图模式查询真实选项，不读密钥也不发请求', async (t) => {
+  const f = await fixture(t, { kind: 'wan', models: ['wan2.7-image-pro', 'wan2.6-t2i', 'wanx-custom'] })
+  f.records.clear()
+  const options = async (args) => JSON.parse((await f.models.execute(args)).info)[0].firstModelOptions
+  assert.ok((await options({})).fields.size.includes('4K'))
+  const edit = await options({ ref_count: 2 })
+  assert.ok(!edit.fields.size.includes('4K'))
+  assert.equal(edit.fields.thinking_mode, undefined)
+  assert.equal((await options({ sequential: true })).count, 12)
+  assert.equal((await options({ model: 'wan2.6-t2i' })).maxRefs, 0)
+  assert.equal((await options({ model: 'wanx-custom' })).maxRefs, 0)
+  assert.match((await f.models.execute({ model: 'other' })).info, /暂无匹配/)
+  for (const ref_count of [-1, 1.5, 17]) await assert.rejects(f.models.execute({ ref_count }), /ref_count/)
+  assert.equal(f.requests.length, 0)
+  assert.equal(f.asks.length, 0)
+})
+
+test('重排两张参考图时审批顺序与实际文件一致，原文和换行不被二次增强', async (t) => {
+  const f = await fixture(t)
+  const images = ['attachment:2', 'attachment:1']
+  const original = '图 1 只参考人物。图 2 只参考画风。\n画面文字“第六驱逐队”'
+  const bytes = [Buffer.from(b64, 'base64'), await readFile(new URL('../docs/attachment.png', import.meta.url))]
+  const content = bytes.map((_, i) => ({ type: 'image', attachment: { i } }))
+  f.exec.agent.session = {
+    deriveMessages: () => [
+      { role: 'user', source: { kind: 'user' }, content },
+      { role: 'user', source: { kind: 'skill-invocation' }, content: [{ type: 'text', text: 'skill' }] },
+    ],
+  }
+  f.exec.agent.ctx.get = (name) => name === 'approval'
+    ? f.approval
+    : { readImage: async ({ i }) => ({ data: bytes[i] }) }
+  await f.tool.execute({ prompt: original, images }, f.exec)
+  assert.equal(f.asks.length, 1)
+  const { reason } = f.asks[0]
+  const { refs } = JSON.parse(reason.split('\n')[1])
+  assert.match(refs[0].label, /^图 1 · 会话附件 2/)
+  assert.match(refs[1].label, /^图 2 · 会话附件 1/)
+  assert.ok(reason.endsWith(original))
+  assert.equal(f.requests.length, 1)
+  const { body } = f.requests[0][1]
+  assert.equal(body.get('prompt'), original)
+  const parts = body.getAll('image[]')
+  assert.deepEqual(await Promise.all(parts.map(async (file) => Buffer.from(await file.arrayBuffer()))), [bytes[1], bytes[0]])
+})
+
+test('没有技能服务时仍注册两项工具与需要鉴权的专属路由，卸载回收', () => {
   const registered = [],
     routes = [],
     cleanup = []
   const ctx = {
     credentials: {},
     effect: (f) => cleanup.push(f()),
-    inject: (_, f) => f(ctx),
+    inject: (deps, f) => { if (deps.every((name) => ctx[name])) f(ctx) },
     tools: { register: (t) => registered.push(t.name) },
     webServer: {
       register: (r) => {

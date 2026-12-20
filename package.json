@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-gen",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "图片创作 · 在 DeepSeek Harness 侧边栏和会话里使用 GPT Image、MiniMax、Seedream、万相及兼容服务。",
   "type": "module",
@@ -13,6 +13,7 @@
     "index.js",
     "client.js",
     "lib",
+    "skills/imagegen/SKILL.md",
     "cordis.patch.yml",
     "icon.svg",
     "README.md",

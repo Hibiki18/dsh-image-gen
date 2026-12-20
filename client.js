@@ -196,7 +196,7 @@ function capabilities(kind, model, refs = 0, opts = {}) {
     const legacy = /wanx|wan2[.-][125]-/i.test(model);
     count = 4;
     length = modern ? 5e3 : 2e3;
-    maxRefs = /t2i/i.test(model) ? 0 : modern ? 9 : 4;
+    maxRefs = legacy || /t2i/i.test(model) ? 0 : modern ? 9 : 4;
     required = /2[.-]6-image/.test(model);
     const sizes = required ? ["1K", "2K", ...wanSizes] : legacy && !/2[.-]5/.test(model) ? ["1024x1024", "1280x1280", "1280x720", "720x1280"] : wanSizes;
     fields = {
