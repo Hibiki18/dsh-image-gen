@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { readFile, mkdtemp, rm, readdir, rename } from 'node:fs/promises'
+import { readFile, mkdtemp, rm, readdir, rename, truncate, writeFile } from 'node:fs/promises'
 
 import { join } from 'node:path'
 import { createService } from '../lib/service.js'
@@ -234,7 +234,76 @@ test('一次同意仅提交一次，模型收到本地图片地址和编号，�
   await assert.rejects(next.gallery.image('../connections.json'))
   next.dispose()
 })
-test('附件预览只在审批过程中开放，工具不接受本地路径', async (t) => {
+test('本地参考图与上轮返回路径按顺序预览，审批期间替换文件不改变提交内容', async (t) => {
+  const f = await fixture(t)
+  const first = await f.tool.execute({ prompt }, f.exec)
+  const savedPath = JSON.parse(first.rawResponses[0].body).data[0].b64_json
+  const file = join(f.root, '场景 图.png')
+  const original = await readFile(new URL('../docs/attachment.png', import.meta.url))
+  await writeFile(file, original)
+  const images = [file.replaceAll('\\', '/'), savedPath]
+  let refs
+  f.approval.request = async ({ reason }) => {
+    refs = JSON.parse(reason.split('\n')[1]).refs
+    assert.equal(f.requests.length, 1)
+    assert.ok(refs[0].label.includes(file) && refs[1].label.includes(savedPath))
+    assert.deepEqual(f.service.preview(refs[0].token).bytes, original)
+    assert.equal(f.service.preview(refs[1].token).bytes.toString('base64'), b64)
+    await writeFile(file, Buffer.from(b64, 'base64'))
+    return 'allowed-once'
+  }
+  await f.tool.execute({ prompt, images }, f.exec)
+  for (const ref of refs) assert.throws(() => f.service.preview(ref.token), /过期/)
+  assert.equal(f.requests.length, 2)
+  const [url, { body }] = f.requests[1]
+  assert.equal(url, base + '/images/edits')
+  const parts = body.getAll('image[]')
+  assert.deepEqual(parts.map((part) => part.name), ['ref-1.png', 'ref-2.png'])
+  assert.deepEqual(Buffer.from(await parts[0].arrayBuffer()), original)
+  assert.equal(Buffer.from(await parts[1].arrayBuffer()).toString('base64'), b64)
+})
+test('JSON 编辑混用本地图片、公网链接和本地蒙版，只提交图片内容与链接', async (t) => {
+  const f = await fixture(t, { edits: 'json' })
+  const file = join(f.root, '底图.png')
+  const mask = join(f.root, '蒙版.png')
+  const url = 'https://cdn.example/scene.png'
+  const data = 'data:image/png;base64,' + b64
+  await writeFile(file, Buffer.from(b64, 'base64'))
+  await writeFile(mask, Buffer.from(b64, 'base64'))
+  await f.tool.execute({ prompt, images: [file, url], mask }, f.exec)
+  const { refs } = JSON.parse(f.asks[0].reason.split('\n')[1])
+  assert.match(refs[2].label, /^编辑蒙版 · 本地图片/)
+  const body = JSON.parse(f.requests[0][1].body)
+  assert.deepEqual(body.images, [{ image_url: data }, { image_url: url }])
+  assert.deepEqual(body.mask, { image_url: data })
+  assert.ok(!JSON.stringify(body).includes('底图.png'))
+  assert.ok(!JSON.stringify(await f.service.gallery.page()).includes('底图.png'))
+})
+test('本机路径仅供审批后的会话提交，拒绝、非法文件和超限图片均不发送', async (t) => {
+  const f = await fixture(t)
+  const file = join(f.root, '参考图.png')
+  const run = (path) => f.tool.execute({ prompt, images: [path] }, f.exec)
+  for (const path of ['../image.png', '\\\\server\\share\\image.png', f.root, file]) {
+    await assert.rejects(run(path))
+  }
+  await writeFile(file, '不是图片')
+  await assert.rejects(run(file), /未识别/)
+  await truncate(file, 32 * 1024 * 1024 + 1)
+  await assert.rejects(run(file), /32 MiB/)
+  await writeFile(file, Buffer.from(b64, 'base64'))
+  await assert.rejects(f.manual({ images: [file] }))
+  assert.equal(f.asks.length, 0)
+  let token
+  f.approval.request = async ({ reason }) => {
+    token = JSON.parse(reason.split('\n')[1]).refs[0].token
+    assert.equal(f.service.preview(token).ext, 'png')
+    return 'rejected'
+  }
+  await assert.rejects(run(file), /拒绝/)
+  assert.throws(() => f.service.preview(token), /过期/)
+  assert.equal(f.requests.length, 0)
+})
+test('附件预览只在审批过程中开放，拒绝无效附件、文件 URL 及内联数据', async (t) => {
   const f = await fixture(t)
   const ref = { attachmentId: 'session-image' }
   f.exec.agent.session = {
@@ -260,7 +329,7 @@ test('附件预览只在审批过程中开放，工具不接受本地路径', as
   }
   await f.tool.execute({ prompt, images: ['attachment:1'] }, f.exec)
   assert.throws(() => f.service.preview(token))
-  for (const value of ['file:///test.png', 'D:\\secrets.png', 'attachment:2', 'data:image/png;base64,' + b64])
+  for (const value of ['file:///test.png', 'attachment:2', 'data:image/png;base64,' + b64])
     await assert.rejects(f.tool.execute({ prompt, images: [value] }, f.exec))
   assert.equal(f.requests.length, 1)
 })
