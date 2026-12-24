@@ -12,6 +12,7 @@ import { decode } from '../lib/images.js'
 import { apply } from '../index.js'
 
 const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+const omitted = '<base64，已省略>'
 const prompt = '提示词：测试\n第二行 <script>不渲染</script>'
 const sample = { data: [{ b64_json: b64 }] }
 const key = 'sk-very-private'
@@ -196,7 +197,7 @@ test('批准前禁止访问参考链接及生成，拒绝、无服务、取消�
   assert.equal(downloads, 0)
   assert.equal(f.requests.length, 0)
 })
-test('一次同意仅提交一次，模型和会话不收到密钥、链接及 Base64', async (t) => {
+test('一次同意仅提交一次，模型收到本地图片地址和编号，卡片只引用响应记录', async (t) => {
   const f = await fixture(t)
   const args = { prompt, quality: 'high', n: 1 }
   const outcome = await f.tool.execute(args, f.exec)
@@ -209,7 +210,17 @@ test('一次同意仅提交一次，模型和会话不收到密钥、链接及 B
   assert.equal(f.asks[0].toolName, GENERATE)
   assert.ok(f.asks[0].reason.endsWith(prompt))
   assert.ok(f.asks[0].reason.includes(base))
-  const exposed = JSON.stringify([outcome, meta, output.render(args, outcome), await f.models.execute({})])
+  const rendered = output.render(args, outcome)[0].text
+  assert.ok(rendered.includes('asset:' + meta.images[0].id))
+  const path = join(f.root, 'images', outcome.images[0].name)
+  const body = JSON.stringify({ data: [{ b64_json: path }] })
+  assert.ok(rendered.endsWith(body))
+  assert.equal((await readFile(path)).toString('base64'), b64)
+  assert.deepEqual(outcome.rawResponses, [
+    { stage: 'submit', status: 200, type: 'application/json', redacted: false, body },
+  ])
+  assert.equal(meta.rawResponses, undefined)
+  const exposed = JSON.stringify([outcome, meta, rendered, await f.models.execute({})])
   for (const secret of [key, base, b64]) assert.ok(!exposed.includes(secret))
   const next = f.create()
   const [job] = (await next.gallery.page()).items
@@ -376,6 +387,66 @@ test('上游错误不暴露密钥，部分成功仍保存，提示可见', async
   const result = await f.manual({ n: 3 })
   assert.ok(result.images[0].id)
   assert.ok(result.images[1].error && result.images[2].error && result.notice)
+  const partial = await f.tool.execute({ prompt, n: 3 }, f.exec)
+  const rendered = f.tool.output.render({}, partial)[0].text
+  assert.ok(rendered.includes(partial.notice))
+  assert.deepEqual(JSON.parse(partial.rawResponses[0].body).data, [
+    { b64_json: join(f.root, 'images', partial.images[0].name) },
+    { error: 'bad' },
+    { b64_json: omitted },
+  ])
+  assert.ok(rendered.endsWith(partial.rawResponses[0].body))
+})
+test('工具失败时回传 HTTP、业务及非 JSON 错误原文，脱敏凭据，无响应时只报本次错误', async (t) => {
+  const denied = { error: { message: 'denied ' + key }, api_key: 'another', request_id: 'req-403' }
+  const business = { base_resp: { status_code: 1001, status_msg: '额度不足' }, trace: '错误详情'.repeat(128) }
+  const html = '<html>Bad Gateway</html>\n'
+  const replies = [
+    Response.json(denied, { status: 403 }),
+    response(business),
+    new Response(html, { status: 502, headers: { 'content-type': 'text/html' } }),
+  ]
+  const f = await fixture(t, {}, {
+    fetcher: async () => {
+      if (!replies.length) throw new Error('network ' + key)
+      return replies.shift()
+    },
+  })
+  const run = () => f.tool.execute({ prompt }, f.exec)
+  await assert.rejects(run, ({ message }) => {
+    assert.ok(!message.includes(key) && !message.includes('another'))
+    assert.match(message, /HTTP 403.*凭据已遮盖/)
+    return message.endsWith(JSON.stringify({
+      error: { message: 'denied [REDACTED]' }, api_key: '[REDACTED]', request_id: 'req-403',
+    }))
+  })
+  await assert.rejects(run, ({ message }) => message.includes('HTTP 200') && message.endsWith(JSON.stringify(business)))
+  await assert.rejects(run, ({ message }) => message.includes('HTTP 502') && message.endsWith(html))
+  await assert.rejects(run, ({ message }) => {
+    assert.ok(!message.includes(key) && !message.includes('原始响应') && !message.includes(html))
+    return message.includes('请勿自动重试')
+  })
+})
+test('万相会话成功和失败均附提交和最后一次查询原文', async (t) => {
+  const submit = { output: { task_id: 'wan-123', task_status: 'PENDING' } }
+  const running = { output: { task_status: 'RUNNING' } }
+  const success = { output: { task_status: 'SUCCEEDED', results: [{ b64_json: b64 }] } }
+  const failed = { output: { task_status: 'FAILED', message: '任务失败' }, request_id: 'req-failed' }
+  const replies = [submit, running, success, submit, running, failed]
+  const f = await fixture(t, { kind: 'wan', models: ['wan2.6-t2i'] }, { fetcher: async () => response(replies.shift()) })
+  const args = { prompt, async: true }
+  const result = await f.tool.execute(args, f.exec)
+  assert.deepEqual(result.rawResponses.map((r) => r.stage), ['submit', 'query'])
+  const rendered = f.tool.output.render(args, result)[0].text
+  const final = JSON.parse(result.rawResponses[1].body)
+  assert.equal(final.output.results[0].b64_json, join(f.root, 'images', result.images[0].name))
+  assert.ok(rendered.includes(JSON.stringify(submit)) && rendered.endsWith(result.rawResponses[1].body))
+  assert.ok(!rendered.includes('RUNNING') && !rendered.includes(b64))
+  await assert.rejects(f.tool.execute(args, f.exec), ({ message }) => {
+    assert.ok(!message.includes('RUNNING') && !message.includes(b64))
+    return message.includes(JSON.stringify(submit)) && message.endsWith(JSON.stringify(failed))
+  })
+  assert.equal(replies.length, 0)
 })
 test('真实本机 HTTP 中转、发现模型、图片 URL 无凭据下载、二进制图片响应', async (t) => {
   const calls = []
@@ -445,7 +516,7 @@ test('万相中断后从历史恢复，轮询只 GET 不重复提交', async (t)
   restored.dispose()
 })
 
-test('会话与侧栏共用目录，在途更改不影响当前批次，响应和路径不进入模型', async (t) => {
+test('共用目录变更后按实际文件路径替换，超出申请张数的图片省略，历史保留原文', async (t) => {
   let f
   f = await fixture(
     t,
@@ -468,9 +539,16 @@ test('会话与侧栏共用目录，在途更改不影响当前批次，响应�
   const job = await f.create().gallery.get(meta.responseId)
   const payload = await f.service.gallery.responses.read(job, 'submit')
   assert.match(payload.body.toString(), /private metadata/)
-  const exposed = JSON.stringify([meta, tool, f.tool.output.render(args, tool)])
-  for (const secret of [b64, 'private metadata', JSON.stringify(f.root).slice(1, -1), key])
-    assert.ok(!exposed.includes(secret))
+  const rendered = f.tool.output.render(args, tool)[0].text
+  assert.ok(payload.body.toString().includes(b64))
+  const expected = {
+    data: [{ b64_json: join(f.root, 'next', tool.images[0].name) }, { b64_json: omitted }],
+    some_provider_field: 'private metadata',
+  }
+  assert.ok(rendered.endsWith(JSON.stringify(expected)))
+  assert.ok(!JSON.stringify(meta).includes('private metadata'))
+  const exposed = JSON.stringify([meta, tool, rendered])
+  for (const secret of [b64, key]) assert.ok(!exposed.includes(secret))
   assert.ok(!JSON.stringify(await f.service.gallery.page()).includes(b64))
 })
 
@@ -483,7 +561,7 @@ test('目标文件夹消失时在提交前阻止生成', async (t) => {
   assert.equal(f.requests.length, 0)
 })
 
-test('响应归档不成功时仍交付已经生成的图片', async (t) => {
+test('响应归档不成功时仍交付已经生成的图片和会话原文', async (t) => {
   const f = await fixture(t)
   f.service.gallery.responses.save = async () => {
     throw new Error('写入失败')
@@ -491,10 +569,14 @@ test('响应归档不成功时仍交付已经生成的图片', async (t) => {
   const job = await f.manual({})
   assert.ok(job.images[0].id)
   assert.match(job.responseWarning, /原始响应/)
-  assert.equal(f.requests.length, 1)
+  const result = await f.tool.execute({ prompt }, f.exec)
+  assert.ok(result.images[0].id)
+  assert.equal(result.responseId, undefined)
+  assert.equal(JSON.parse(result.rawResponses[0].body).data[0].b64_json, join(f.root, 'images', result.images[0].name))
+  assert.equal(f.requests.length, 2)
 })
 
-test('图片下载受阻时仍能查看原链接，工具只提示从历史获取，不自动重试', async (t) => {
+test('图片下载失败时模型收到原始签名链接，工具保留历史入口且不重试', async (t) => {
   const sig = 'https://cdn.example/test.jpg?token=123456&sign=keep'
   let submitted = 0
   const f = await fixture(
@@ -512,7 +594,7 @@ test('图片下载受阻时仍能查看原链接，工具只提示从历史获�
   )
   await assert.rejects(
     f.tool.execute({ prompt }, f.exec),
-    (e) => e.message.includes('历史') && !e.message.includes(sig)
+    (e) => e.message.includes('历史') && e.message.endsWith(JSON.stringify({ data: [{ url: sig }] }))
   )
   assert.equal(submitted, 1)
   const [job] = (await f.create().gallery.page()).items
@@ -580,10 +662,11 @@ test('HTTP 失败和非 JSON 响应可查，文本只以下载附件提供，删
   }
 })
 
-test('二进制及带空白的 JSON 原文保留原有字节', async (t) => {
-  const json = Buffer.from('   ' + JSON.stringify(sample, null, 2) + '\n')
+test('二进制、纯 Base64 和带空白的 JSON 归档保留字节，模型结果只替换图片内容', async (t) => {
+  const json = Buffer.from('   {\n  "id": 12345678901234567890,\n  "data": [{"b64_json": "' + b64 + '"}]\n}\n')
   for (const [type, bytes] of [
     ['image/png', Buffer.from(b64, 'base64')],
+    ['text/plain', Buffer.from(b64)],
     ['application/json', json],
   ]) {
     const f = await fixture(
@@ -596,8 +679,85 @@ test('二进制及带空白的 JSON 原文保留原有字节', async (t) => {
     assert.deepEqual(body, bytes)
     assert.equal(info.binary, type === 'image/png')
     assert.equal(info.type, type)
+    const result = await f.tool.execute({ prompt }, f.exec)
+    const value = result.rawResponses[0].body
+    const path = type === 'application/json' ? JSON.parse(value).data[0].b64_json : value
+    assert.equal(path, join(f.root, 'images', result.images[0].name))
+    if (type === 'application/json') assert.equal(value, json.toString().replace(JSON.stringify(b64), JSON.stringify(path)))
+    assert.ok(!f.tool.output.render({}, result)[0].text.includes(b64))
   }
 })
+test('兼容多种图片字段与 Markdown，保留文字、图片链接和其他响应字段', async (t) => {
+  const url = 'https://cdn.example/image?signature=' + 'a'.repeat(256)
+  const dataUri = 'data:image/png;base64,' + b64
+  const shapes = [
+    (src) => ({ data: { image_base64: [src] } }),
+    (src) => ({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: src } }] } }] }),
+    (src) => ({ predictions: [{ bytesBase64Encoded: src }] }),
+    (src) => ({ output: [{ type: 'image_generation_call', result: src }] }),
+    (src) => ({ choices: [{ message: { content: '结果 ![成图](' + src + ') 完成' } }] }),
+  ]
+  for (const shape of shapes) {
+    const payload = { ...shape(dataUri), metadata: { url }, usage: { images: 1 } }
+    const f = await fixture(t, {}, { fetcher: async () => response(payload) })
+    const result = await f.tool.execute({ prompt }, f.exec)
+    const path = join(f.root, 'images', result.images[0].name)
+    assert.deepEqual(JSON.parse(result.rawResponses[0].body), { ...payload, ...shape(path) })
+    assert.ok(!JSON.stringify(result).includes(b64))
+  }
+})
+
+test('同一编码重复返回时按实际保存结果匹配，失败项不借用下一张的路径', async (t) => {
+  const payload = { data: [{ b64_json: b64 }, { b64_json: b64 }, { b64_json: b64 }] }
+  const f = await fixture(t, {}, { fetcher: async () => response(payload) })
+  const save = f.service.gallery.save
+  let count = 0
+  f.service.gallery.save = (...args) => {
+    if (++count === 2) throw new Error('保存失败')
+    return save(...args)
+  }
+  const result = await f.tool.execute({ prompt, n: 3 }, f.exec)
+  assert.deepEqual(JSON.parse(result.rawResponses[0].body).data, [
+    { b64_json: join(f.root, 'images', result.images[0].name) },
+    { b64_json: omitted },
+    { b64_json: join(f.root, 'images', result.images[2].name) },
+  ])
+})
+
+test('未保存的 Base64 在上游报错、嵌套回显、纯文本和落盘失败时均省略', async (t) => {
+  const encoded = 'A'.repeat(1024 * 1024)
+  const payload = {
+    error: { message: 'denied', preview: encoded },
+    data: { image_base64: [b64, 'invalid'] },
+    inline_data: { mime_type: 'image/png', data: 'AAAA' },
+    debug: 'preview data:image/png;base64,' + b64 + ' end',
+  }
+  const replies = [
+    Response.json(payload, { status: 400 }),
+    new Response('preview data:image/png;base64,' + b64 + ' end', { status: 502 }),
+    response(sample),
+    new Response(Buffer.from(b64, 'base64'), { headers: { 'content-type': 'image/png' } }),
+  ]
+  const f = await fixture(t, {}, { fetcher: async () => replies.shift() })
+  f.service.gallery.save = async () => { throw new Error('磁盘空间不足') }
+  for (const expected of [
+    JSON.stringify({
+      error: { message: 'denied', preview: omitted },
+      data: { image_base64: [omitted, omitted] },
+      inline_data: { mime_type: 'image/png', data: omitted },
+      debug: 'preview ' + omitted + ' end',
+    }),
+    'preview ' + omitted + ' end',
+    JSON.stringify({ data: [{ b64_json: omitted }] }),
+    omitted,
+  ]) {
+    await assert.rejects(f.tool.execute({ prompt }, f.exec), ({ message }) => {
+      assert.ok(!message.includes(b64) && message.length < 1024)
+      return message.endsWith(expected)
+    })
+  }
+})
+
 test('浏览器接口校验本机所有者、请求来源、重复提交及受控媒体读取', async (t) => {
   const f = await fixture(t)
   const handler = handlerFor(f.service)
