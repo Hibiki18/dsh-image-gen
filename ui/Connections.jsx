@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { veniceLabel } from '../lib/venice.js'
 import { providers } from '../lib/catalog.js'
 import { Btn, Field, Icon, ErrorLine, api, Copy } from './shared.jsx'
 
@@ -11,7 +12,7 @@ function blank(kind = 'gpt') {
     auth: p.auth ?? 'bearer',
     edits: 'multipart',
     path: '',
-    models: p.base ? [p.models[0]] : [],
+    models: p.base ? p.models.slice(0, 1) : [],
   }
 }
 function Form({ current, save, cancel }) {
@@ -25,10 +26,21 @@ function Form({ current, save, cancel }) {
   const patch = (fields) => set((prev) => ({ ...prev, ...fields }))
   const provider = providers[draft.kind]
   const same = current?.base === draft.base && current?.auth === draft.auth
-  const discover = () =>
+  const venice = draft.kind === 'venice'
+  const discover = (source, publicOnly = false) =>
     act(async () => {
-      const { id, revision, base, kind, auth, key } = draft
-      const { models } = await api('models', { draft: { id, revision, base, kind, auth, key: key?.trim() } })
+      const { id, revision, base, kind, auth, key } = source
+      // 初次选择 Venice 时只请求官方公开目录，绝不自动发送已保存的凭据。
+      const request = publicOnly
+        ? { kind, base, auth: 'none' }
+        : { id, revision, base, kind, auth, key: key?.trim() }
+      const { models, specs } = await api('models', { draft: request })
+      if (kind === 'venice') {
+        const defaults = ['image', 'inpaint']
+          .map((type) => models.find((m) => specs[m].type === type))
+          .filter(Boolean)
+        patch({ specs, models: source.models.length ? source.models : defaults })
+      }
       replace(models)
       search('')
     })
@@ -42,6 +54,7 @@ function Form({ current, save, cancel }) {
     edit('')
     fail('')
     show(false)
+    if (kind === 'venice') discover(next, true)
   }
   const add = (ids) => patch({ models: [...new Set([...draft.models, ...ids])] })
   const pending = manual.split(/[\s,，]+/).filter(Boolean)
@@ -62,11 +75,13 @@ function Form({ current, save, cancel }) {
       className="ig-stack"
       onSubmit={(e) => {
         e.preventDefault()
+        const models = [...new Set([...draft.models, ...pending])]
         act(() =>
           save({
             ...draft,
             key: draft.key?.trim(),
-            models: [...new Set([...draft.models, ...pending])],
+            models,
+            ...(venice && { specs: Object.fromEntries(models.map((m) => [m, draft.specs?.[m]])) }),
             action: 'save',
           })
         )
@@ -88,7 +103,12 @@ function Form({ current, save, cancel }) {
             </select>
           </Field>
           <Field label="连接名称">
-            <input required maxLength={60} value={draft.name} onChange={(e) => patch({ name: e.target.value })} />
+            <input
+              required
+              maxLength={60}
+              value={draft.name}
+              onChange={(e) => patch({ name: e.target.value })}
+            />
           </Field>
         </div>
         <Field label="接口地址 · Base URL">
@@ -98,21 +118,23 @@ function Form({ current, save, cancel }) {
             value={draft.base}
             placeholder="https://example.com/v1"
             onChange={(e) => {
-              patch({ base: e.target.value })
+              patch({ base: e.target.value, ...(venice && { specs: undefined }) })
               replace([])
             }}
           />
         </Field>
         <p className="ig-note">
-          {draft.kind === 'wan'
-            ? '支持百炼地域或工作空间专属地址，保留 /api/v1。'
-            : draft.kind === 'minimax'
-              ? '国际站可填 https://api.minimax.io/v1。'
-              : draft.kind === 'relay'
-                ? '适用于 /images/generations 及 /images/edits。'
-                : draft.kind === 'chat'
-                  ? '适用于 /chat/completions 返回的图片或 Markdown 图片。'
-                  : '中转站也可使用此协议，按服务商要求填写版本路径。'}
+          {venice
+            ? '自动读取文生图和编辑模型，各预选首个可用模型。可搜索添加，保存后按所选模型显示参数。'
+            : draft.kind === 'wan'
+              ? '支持百炼地域或工作空间专属地址，保留 /api/v1。'
+              : draft.kind === 'minimax'
+                ? '国际站可填 https://api.minimax.io/v1。'
+                : draft.kind === 'relay'
+                  ? '适用于 /images/generations 及 /images/edits。'
+                  : draft.kind === 'chat'
+                    ? '适用于 /chat/completions 返回的图片或 Markdown 图片。'
+                    : '中转站也可使用此协议，按服务商要求填写版本路径。'}
         </p>
         {draft.auth !== 'none' && (
           <Field label="API Key">
@@ -143,7 +165,9 @@ function Form({ current, save, cancel }) {
           </div>
           {draft.models.map((model, i) => (
             <div key={model} className="ig-row ig-model-tag">
-              <span className="ig-grow">{model}</span>
+              <span className="ig-grow">
+                {venice && !draft.specs?.[model] ? '待核对 · ' + model : veniceLabel(model, draft.specs)}
+              </span>
               {i > 0 && (
                 <Btn
                   className="ig-quiet"
@@ -160,48 +184,59 @@ function Form({ current, save, cancel }) {
               />
             </div>
           ))}
-          <div className="ig-row">
-            <input
-              className="ig-grow"
-              aria-label="自定义模型 ID"
-              placeholder="输入模型 ID，多个用逗号分隔"
-              value={manual}
-              onChange={(e) => edit(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
+          {!venice && (
+            <div className="ig-row">
+              <input
+                className="ig-grow"
+                aria-label="自定义模型 ID"
+                placeholder="输入模型 ID，多个用逗号分隔"
+                value={manual}
+                onChange={(e) => edit(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    add(pending)
+                    edit('')
+                  }
+                }}
+              />
+              <Btn
+                title="添加模型"
+                disabled={!pending.length}
+                icon="plus"
+                onClick={() => {
                   add(pending)
                   edit('')
-                }
-              }}
-            />
-            <Btn
-              title="添加模型"
-              disabled={!pending.length}
-              icon="plus"
-              onClick={() => {
-                add(pending)
-                edit('')
-              }}
-            />
-          </div>
+                }}
+              />
+            </div>
+          )}
+          {venice && draft.models.some((m) => !draft.specs?.[m]) && (
+            <p className="ig-note">请重新读取模型目录，移除已下线或不在目录中的模型。</p>
+          )}
           {fetched.length > 8 && (
             <input value={filter} placeholder="搜索站点模型" onChange={(e) => search(e.target.value)} />
           )}
           <select aria-label="添加预设模型" value="" onChange={(e) => add([e.target.value])}>
             <option value="" disabled>
-              {fetched.length ? '从站点和预设中添加' : '从预设中添加模型'}
+              {venice ? '添加 Venice 图片模型' : fetched.length ? '从站点和预设中添加' : '从预设中添加模型'}
             </option>
             {choices.map((m) => (
-              <option key={m}>{m}</option>
+              <option key={m} value={m}>
+                {veniceLabel(m, draft.specs)}
+              </option>
             ))}
           </select>
           <Btn
             className="ig-quiet"
-            disabled={!draft.base || (draft.auth !== 'none' && !draft.key && !same)}
-            onClick={discover}
+            disabled={
+              !draft.base ||
+              (draft.auth !== 'none' && !draft.key && !same && !(venice && draft.base === provider.base))
+            }
+            onClick={() => discover(draft, venice && draft.base === provider.base && !draft.key && !same)}
           >
-            从站点读取模型{fetched.length ? '（' + fetched.length + '）' : ''}
+            {venice && busy ? '正在处理…' : '从站点读取模型'}
+            {fetched.length ? '（' + fetched.length + '）' : ''}
           </Btn>
         </div>
         <details className="ig-details">
@@ -227,14 +262,18 @@ function Form({ current, save, cancel }) {
                 </select>
               </Field>
             )}
-            <Field label="固定请求路径（可选）">
-              <input
-                value={draft.path}
-                placeholder="/images/generations"
-                onChange={(e) => patch({ path: e.target.value })}
-              />
-            </Field>
-            <p className="ig-note">留空按协议自动选择。填写后固定拼接在接口地址之后，生成和编辑共用。</p>
+            {!venice && (
+              <>
+                <Field label="固定请求路径（可选）">
+                  <input
+                    value={draft.path}
+                    placeholder="/images/generations"
+                    onChange={(e) => patch({ path: e.target.value })}
+                  />
+                </Field>
+                <p className="ig-note">留空按协议自动选择。填写后固定拼接在接口地址之后，生成和编辑共用。</p>
+              </>
+            )}
           </div>
         </details>
         <ErrorLine error={error} />

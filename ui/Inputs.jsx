@@ -204,6 +204,7 @@ const translations = {
 export function Options({ cap, opts, change }) {
   const [custom, setCustom] = useState(false)
   const fields = cap.fields
+  const venice = cap.protocol === 'venice'
   function set(key, value) {
     const next = { ...opts }
     if (value === '' || value === undefined) delete next[key]
@@ -213,6 +214,8 @@ export function Options({ cap, opts, change }) {
       delete next.area
     }
     if (key === 'output_format' && !['jpeg', 'webp'].includes(value)) delete next.output_compression
+    if (venice && key === 'background' && value === 'transparent' && next.output_format === 'jpeg')
+      next.output_format = 'png'
     if (key === 'sequential') {
       delete next.thinking_mode
       if (!value && next.n > 4) next.n = 4
@@ -223,6 +226,8 @@ export function Options({ cap, opts, change }) {
   function field(key) {
     const values = fields[key]
     const val = opts[key] ?? ''
+    const limit = cap.limits?.[key]
+    const preset = cap.defaults?.[key]
     if (key === 'size' && (custom || (val && !values.includes(val))))
       return (
         <Field key={key} label="自定义尺寸">
@@ -254,12 +259,13 @@ export function Options({ cap, opts, change }) {
             value={val}
             onChange={(e) => set(key, e.target.value)}
             rows={2}
+            maxLength={limit?.max}
             placeholder="不希望出现的内容"
           />
         </Field>
       )
     return (
-      <Field key={key} label={labels[key]}>
+      <Field key={key} label={venice && key === 'prompt_extend' ? '提示词增强（额外收费）' : labels[key]}>
         {Array.isArray(values) ? (
           <select
             value={String(val)}
@@ -277,22 +283,37 @@ export function Options({ cap, opts, change }) {
             }}
           >
             <option value="">
-              {key === 'response_format' && cap.defaultResponse ? '自动 · ' + translations[cap.defaultResponse] : '默认'}
+              {preset
+                ? '默认 · ' + (translations[preset] ?? preset)
+                : key === 'response_format' && cap.defaultResponse
+                  ? '自动 · ' + translations[cap.defaultResponse]
+                  : '默认'}
             </option>
-            {values.map((v) => (
-              <option value={String(v)} key={String(v)}>
-                {translations[v] ?? String(v).replace('x', ' × ')}
-              </option>
-            ))}
+            {values
+              .filter((v) => !(venice && opts.background === 'transparent' && v === 'jpeg'))
+              .map((v) => (
+                <option value={String(v)} key={String(v)}>
+                  {translations[v] ?? String(v).replace('x', ' × ')}
+                </option>
+              ))}
             {key === 'size' && <option value="custom">自定义…</option>}
           </select>
         ) : (
           <input
             type="number"
             value={val}
-            min="0"
-            max={values === 'integer' ? 2147483647 : 100}
-            placeholder={values === 'integer' ? '随机' : '0–100'}
+            min={limit?.min ?? 0}
+            step={values === 'number' ? 'any' : 1}
+            max={limit?.max ?? (values === 'integer' ? 2147483647 : 100)}
+            placeholder={
+              limit?.exclusiveMin
+                ? '大于 0，最多 ' + limit.max
+                : limit && key !== 'seed'
+                  ? limit.min + '–' + limit.max
+                  : values === 'integer'
+                    ? '随机'
+                    : '0–100'
+            }
             onChange={(e) => set(key, e.target.value === '' ? '' : Number(e.target.value))}
           />
         )}

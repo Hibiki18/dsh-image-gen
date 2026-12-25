@@ -78,6 +78,47 @@ async function listen(t, handler) {
   )
   return 'http://127.0.0.1:' + server.address().port
 }
+test('Venice 能力随连接持久化，会话本地查参，审批与真实请求路径一致，兼容多张与二进制结果', async (t) => {
+  const calls = []
+  const specs = {
+    gen: { type: 'image', constraints: { resolutions: ['1K', '2K'] } },
+    edit: { type: 'inpaint', constraints: { maxInputImages: 4, aspectRatios: ['1:1'] } },
+    other: { type: 'inpaint', constraints: {} },
+  }
+  const f = await fixture(t, { kind: 'venice', models: ['gen', 'edit'], specs }, {
+    fetcher: async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) })
+      assert.equal(init.headers.Authorization, 'Bearer ' + key)
+      if (url.endsWith('/generate')) return response({ images: [b64, b64] })
+      return new Response(Buffer.from(b64, 'base64'), { headers: { 'content-type': 'image/png' } })
+    },
+  })
+  const saved = (await f.service.connections.list()).profiles[0]
+  assert.deepEqual(Object.keys(saved.specs), ['gen', 'edit'])
+  const [lookup] = definitions(f.service)
+  const info = JSON.parse((await lookup.execute({ ref_count: 2 })).info)[0]
+  assert.deepEqual(info.compatibleModels, ['edit'])
+  assert.deepEqual(info.firstModelOptions.fields.area, ['1K', '2K'])
+  assert.equal(JSON.parse((await lookup.execute({ model: 'edit', ref_count: 2 })).info)[0].firstModelOptions.maxRefs, 4)
+  await assert.rejects(f.manual({ model: 'edit' }), /参考图/)
+  await assert.rejects(f.manual({ model: 'gen', area: '4K' }), /可选值/)
+  assert.equal(calls.length, 0)
+  assert.equal((await f.manual({ model: 'gen', n: 2, area: '2K' })).images.length, 2)
+  const images = ['https://example.com/a.png', 'https://example.com/b.png']
+  await assert.rejects(f.manual({ model: 'edit', images: ['data:image/png;base64,' + b64] }), /总像素/)
+  for (const count of [1, 2]) {
+    const result = await f.tool.execute({ model: 'edit', prompt, images: images.slice(0, count) }, f.exec)
+    assert.ok(result.images[0].id)
+    assert.ok(result.rawResponses[0].body.endsWith('.png'))
+    assert.equal(calls[count].url, base + (count === 1 ? '/image/edit' : '/image/multi-edit'))
+    assert.ok(f.asks[count - 1].reason.includes(calls[count].url))
+  }
+  assert.deepEqual(calls[2].body, { modelId: 'edit', images, prompt })
+  f.approval.request = async () => 'rejected'
+  await assert.rejects(f.tool.execute({ model: 'edit', prompt, images }, f.exec), /拒绝/)
+  assert.equal(calls.length, 3)
+})
+
 test('内置 imagegen 由技能目录发现，支持模型与手动加载，正文不进入目录', async () => {
   let provider
   const ctx = {

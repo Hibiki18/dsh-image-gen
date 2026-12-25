@@ -38,6 +38,67 @@ var import_react7 = __toESM(require("react"), 1);
 // ui/Studio.jsx
 var import_react5 = __toESM(require("react"), 1);
 
+// lib/venice.js
+function veniceLabel(model, specs) {
+  const spec = specs?.[model];
+  if (!spec) return model;
+  const limit = spec.constraints.maxInputImages;
+  return (limit ? limit === 1 ? "单图编辑" : "编辑 ≤" + limit + " 张" : "文生图") + " · " + model;
+}
+function veniceCapabilities(spec, refs) {
+  const edit = spec?.type === "inpaint";
+  const c = spec?.constraints ?? {};
+  const fields = {};
+  const defaults = {};
+  const limits = {};
+  if (c.aspectRatios?.length && (!edit || refs > 1 || c.singleImageAspectRatio)) {
+    fields.ratio = c.aspectRatios;
+    if (c.defaultAspectRatio) defaults.ratio = c.defaultAspectRatio;
+  }
+  if (c.resolutions?.length) {
+    fields.area = c.resolutions;
+    if (c.defaultResolution) defaults.area = c.defaultResolution;
+  }
+  if (c.qualities?.length) {
+    fields.quality = c.qualities;
+    if (c.defaultQuality) defaults.quality = c.defaultQuality;
+  }
+  if (!edit) {
+    if (!fields.ratio && !fields.area && c.widthHeightDivisor) {
+      limits.size = { divisor: c.widthHeightDivisor, max: 1280 };
+      fields.size = ["1024x1024", "1280x768", "768x1280"].filter(
+        (s) => s.split("x").every((v) => Number(v) % c.widthHeightDivisor === 0)
+      );
+    }
+    if (c.steps?.max) {
+      fields.steps = "integer";
+      limits.steps = { min: 1, max: c.steps.max };
+      fields.cfg_scale = "number";
+      limits.cfg_scale = { min: 0, exclusiveMin: true, max: 20 };
+    }
+    fields.seed = "integer";
+    limits.seed = { min: -999999999, max: 999999999 };
+    fields.negative_prompt = "text";
+    limits.negative_prompt = { max: Math.min(c.promptCharacterLimit ?? 1500, 7500) };
+    if (spec?.supportsWebSearch) fields.enable_web_search = [true, false];
+  }
+  fields.output_format = ["png", "jpeg", "webp"];
+  if (c.supportsTransparentBackground) fields.background = ["opaque", "transparent"];
+  fields.prompt_extend = [true, false];
+  if (spec?.supportsOptimizePromptThinking) fields.thinking_mode = [true, false];
+  return {
+    protocol: "venice",
+    count: edit ? 1 : 4,
+    required: edit,
+    maxRefs: edit ? c.maxInputImages : 0,
+    length: c.promptCharacterLimit ?? 1500,
+    mask: false,
+    fields,
+    defaults,
+    limits
+  };
+}
+
 // lib/catalog.js
 var providers = {
   gpt: {
@@ -92,6 +153,7 @@ var providers = {
     auth: "google",
     models: ["gemini-3.1-flash-image", "gemini-3-pro-image", "gemini-2.5-flash-image"]
   },
+  venice: { label: "Venice", base: "https://api.venice.ai/api/v1", models: [] },
   relay: { label: "中转站 · Images", base: "", models: ["gpt-image-2", "gpt-image-1.5", "gpt-image-1"] },
   chat: { label: "中转站 · Chat", base: "", models: ["gemini-3.1-flash-image", "gemini-3-pro-image"] }
 };
@@ -105,6 +167,9 @@ var labels = {
   response_format: "返回方式",
   output_compression: "压缩质量",
   seed: "随机种子",
+  steps: "采样步数",
+  cfg_scale: "提示词引导强度（CFG）",
+  enable_web_search: "联网搜索（可能额外收费）",
   watermark: "水印",
   prompt_extend: "提示词增强",
   negative_prompt: "反向提示词",
@@ -131,7 +196,8 @@ function fitsH3Base64({ size, area = "4K", output_format, n = 1 }) {
   const pixels = size && size !== "auto" ? String(size).split("x").reduce((a, b) => a * b) : (parseInt(area, 10) * 1024) ** 2;
   return n * pixels <= (output_format === "png" ? 2e7 : 8e7);
 }
-function capabilities(kind, model, refs = 0, opts = {}) {
+function capabilities(kind, model, refs = 0, opts = {}, spec) {
+  if (kind === "venice") return veniceCapabilities(spec, refs);
   let count = 10, maxRefs = 16, required = false, length = 32e3;
   let fields = {};
   let defaultResponse;
@@ -409,7 +475,7 @@ function blank(kind = "gpt") {
     auth: p.auth ?? "bearer",
     edits: "multipart",
     path: "",
-    models: p.base ? [p.models[0]] : []
+    models: p.base ? p.models.slice(0, 1) : []
   };
 }
 function Form({ current, save, cancel }) {
@@ -423,9 +489,15 @@ function Form({ current, save, cancel }) {
   const patch = (fields) => set((prev) => ({ ...prev, ...fields }));
   const provider = providers[draft.kind];
   const same = current?.base === draft.base && current?.auth === draft.auth;
-  const discover = () => act(async () => {
-    const { id, revision, base, kind, auth, key } = draft;
-    const { models } = await api("models", { draft: { id, revision, base, kind, auth, key: key?.trim() } });
+  const venice = draft.kind === "venice";
+  const discover = (source, publicOnly = false) => act(async () => {
+    const { id, revision, base, kind, auth, key } = source;
+    const request = publicOnly ? { kind, base, auth: "none" } : { id, revision, base, kind, auth, key: key?.trim() };
+    const { models, specs } = await api("models", { draft: request });
+    if (kind === "venice") {
+      const defaults = ["image", "inpaint"].map((type) => models.find((m) => specs[m].type === type)).filter(Boolean);
+      patch({ specs, models: source.models.length ? source.models : defaults });
+    }
     replace(models);
     search("");
   });
@@ -439,6 +511,7 @@ function Form({ current, save, cancel }) {
     edit("");
     fail("");
     show(false);
+    if (kind === "venice") discover(next, true);
   }
   const add = (ids) => patch({ models: [.../* @__PURE__ */ new Set([...draft.models, ...ids])] });
   const pending = manual.split(/[\s,，]+/).filter(Boolean);
@@ -460,18 +533,28 @@ function Form({ current, save, cancel }) {
       className: "ig-stack",
       onSubmit: (e) => {
         e.preventDefault();
+        const models = [.../* @__PURE__ */ new Set([...draft.models, ...pending])];
         act(
           () => save({
             ...draft,
             key: draft.key?.trim(),
-            models: [.../* @__PURE__ */ new Set([...draft.models, ...pending])],
+            models,
+            ...venice && { specs: Object.fromEntries(models.map((m) => [m, draft.specs?.[m]])) },
             action: "save"
           })
         );
       }
     },
     /* @__PURE__ */ import_react2.default.createElement("header", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(Btn, { className: "ig-quiet", title: "返回连接", icon: "back", onClick: cancel, disabled: busy }), /* @__PURE__ */ import_react2.default.createElement("strong", null, current ? "编辑连接" : "添加连接")),
-    /* @__PURE__ */ import_react2.default.createElement("fieldset", { className: "ig-stack", disabled: busy }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-pair" }, /* @__PURE__ */ import_react2.default.createElement(Field, { label: "接口协议" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.kind, onChange: (e) => changeKind(e.target.value) }, Object.entries(providers).map(([k, p]) => /* @__PURE__ */ import_react2.default.createElement("option", { value: k, key: k }, p.label)))), /* @__PURE__ */ import_react2.default.createElement(Field, { label: "连接名称" }, /* @__PURE__ */ import_react2.default.createElement("input", { required: true, maxLength: 60, value: draft.name, onChange: (e) => patch({ name: e.target.value }) }))), /* @__PURE__ */ import_react2.default.createElement(Field, { label: "接口地址 · Base URL" }, /* @__PURE__ */ import_react2.default.createElement(
+    /* @__PURE__ */ import_react2.default.createElement("fieldset", { className: "ig-stack", disabled: busy }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-pair" }, /* @__PURE__ */ import_react2.default.createElement(Field, { label: "接口协议" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.kind, onChange: (e) => changeKind(e.target.value) }, Object.entries(providers).map(([k, p]) => /* @__PURE__ */ import_react2.default.createElement("option", { value: k, key: k }, p.label)))), /* @__PURE__ */ import_react2.default.createElement(Field, { label: "连接名称" }, /* @__PURE__ */ import_react2.default.createElement(
+      "input",
+      {
+        required: true,
+        maxLength: 60,
+        value: draft.name,
+        onChange: (e) => patch({ name: e.target.value })
+      }
+    ))), /* @__PURE__ */ import_react2.default.createElement(Field, { label: "接口地址 · Base URL" }, /* @__PURE__ */ import_react2.default.createElement(
       "input",
       {
         type: "url",
@@ -479,11 +562,11 @@ function Form({ current, save, cancel }) {
         value: draft.base,
         placeholder: "https://example.com/v1",
         onChange: (e) => {
-          patch({ base: e.target.value });
+          patch({ base: e.target.value, ...venice && { specs: void 0 } });
           replace([]);
         }
       }
-    )), /* @__PURE__ */ import_react2.default.createElement("p", { className: "ig-note" }, draft.kind === "wan" ? "支持百炼地域或工作空间专属地址，保留 /api/v1。" : draft.kind === "minimax" ? "国际站可填 https://api.minimax.io/v1。" : draft.kind === "relay" ? "适用于 /images/generations 及 /images/edits。" : draft.kind === "chat" ? "适用于 /chat/completions 返回的图片或 Markdown 图片。" : "中转站也可使用此协议，按服务商要求填写版本路径。"), draft.auth !== "none" && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "API Key" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(
+    )), /* @__PURE__ */ import_react2.default.createElement("p", { className: "ig-note" }, venice ? "自动读取文生图和编辑模型，各预选首个可用模型。可搜索添加，保存后按所选模型显示参数。" : draft.kind === "wan" ? "支持百炼地域或工作空间专属地址，保留 /api/v1。" : draft.kind === "minimax" ? "国际站可填 https://api.minimax.io/v1。" : draft.kind === "relay" ? "适用于 /images/generations 及 /images/edits。" : draft.kind === "chat" ? "适用于 /chat/completions 返回的图片或 Markdown 图片。" : "中转站也可使用此协议，按服务商要求填写版本路径。"), draft.auth !== "none" && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "API Key" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(
       "input",
       {
         type: reveal ? "text" : "password",
@@ -503,7 +586,7 @@ function Form({ current, save, cancel }) {
         "aria-pressed": reveal,
         onClick: () => show((v) => !v)
       }
-    ))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-stack ig-tight" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement("b", { className: "ig-grow" }, "可用模型"), /* @__PURE__ */ import_react2.default.createElement("span", { className: "ig-note" }, "首个为默认")), draft.models.map((model, i) => /* @__PURE__ */ import_react2.default.createElement("div", { key: model, className: "ig-row ig-model-tag" }, /* @__PURE__ */ import_react2.default.createElement("span", { className: "ig-grow" }, model), i > 0 && /* @__PURE__ */ import_react2.default.createElement(
+    ))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-stack ig-tight" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement("b", { className: "ig-grow" }, "可用模型"), /* @__PURE__ */ import_react2.default.createElement("span", { className: "ig-note" }, "首个为默认")), draft.models.map((model, i) => /* @__PURE__ */ import_react2.default.createElement("div", { key: model, className: "ig-row ig-model-tag" }, /* @__PURE__ */ import_react2.default.createElement("span", { className: "ig-grow" }, venice && !draft.specs?.[model] ? "待核对 · " + model : veniceLabel(model, draft.specs)), i > 0 && /* @__PURE__ */ import_react2.default.createElement(
       Btn,
       {
         className: "ig-quiet",
@@ -518,7 +601,7 @@ function Form({ current, save, cancel }) {
         icon: "close",
         onClick: () => patch({ models: draft.models.filter((m) => m !== model) })
       }
-    ))), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(
+    ))), !venice && /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(
       "input",
       {
         className: "ig-grow",
@@ -545,23 +628,23 @@ function Form({ current, save, cancel }) {
           edit("");
         }
       }
-    )), fetched.length > 8 && /* @__PURE__ */ import_react2.default.createElement("input", { value: filter, placeholder: "搜索站点模型", onChange: (e) => search(e.target.value) }), /* @__PURE__ */ import_react2.default.createElement("select", { "aria-label": "添加预设模型", value: "", onChange: (e) => add([e.target.value]) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "", disabled: true }, fetched.length ? "从站点和预设中添加" : "从预设中添加模型"), choices.map((m) => /* @__PURE__ */ import_react2.default.createElement("option", { key: m }, m))), /* @__PURE__ */ import_react2.default.createElement(
+    )), venice && draft.models.some((m) => !draft.specs?.[m]) && /* @__PURE__ */ import_react2.default.createElement("p", { className: "ig-note" }, "请重新读取模型目录，移除已下线或不在目录中的模型。"), fetched.length > 8 && /* @__PURE__ */ import_react2.default.createElement("input", { value: filter, placeholder: "搜索站点模型", onChange: (e) => search(e.target.value) }), /* @__PURE__ */ import_react2.default.createElement("select", { "aria-label": "添加预设模型", value: "", onChange: (e) => add([e.target.value]) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "", disabled: true }, venice ? "添加 Venice 图片模型" : fetched.length ? "从站点和预设中添加" : "从预设中添加模型"), choices.map((m) => /* @__PURE__ */ import_react2.default.createElement("option", { key: m, value: m }, veniceLabel(m, draft.specs)))), /* @__PURE__ */ import_react2.default.createElement(
       Btn,
       {
         className: "ig-quiet",
-        disabled: !draft.base || draft.auth !== "none" && !draft.key && !same,
-        onClick: discover
+        disabled: !draft.base || draft.auth !== "none" && !draft.key && !same && !(venice && draft.base === provider.base),
+        onClick: () => discover(draft, venice && draft.base === provider.base && !draft.key && !same)
       },
-      "从站点读取模型",
+      venice && busy ? "正在处理…" : "从站点读取模型",
       fetched.length ? "（" + fetched.length + "）" : ""
-    )), /* @__PURE__ */ import_react2.default.createElement("details", { className: "ig-details" }, /* @__PURE__ */ import_react2.default.createElement("summary", null, "高级连接选项", /* @__PURE__ */ import_react2.default.createElement(Icon, { name: "down" })), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-stack" }, /* @__PURE__ */ import_react2.default.createElement(Field, { label: "鉴权" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.auth, onChange: (e) => patch({ auth: e.target.value, key: "" }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "bearer" }, "Authorization · Bearer"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "google" }, "x-goog-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "key" }, "api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "xkey" }, "x-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "none" }, "无需密钥"))), ["gpt", "relay"].includes(draft.kind) && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "编辑接口" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.edits, onChange: (e) => patch({ edits: e.target.value }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "multipart" }, "表单上传（multipart）"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "json" }, "JSON（images 数组）"))), /* @__PURE__ */ import_react2.default.createElement(Field, { label: "固定请求路径（可选）" }, /* @__PURE__ */ import_react2.default.createElement(
+    )), /* @__PURE__ */ import_react2.default.createElement("details", { className: "ig-details" }, /* @__PURE__ */ import_react2.default.createElement("summary", null, "高级连接选项", /* @__PURE__ */ import_react2.default.createElement(Icon, { name: "down" })), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-stack" }, /* @__PURE__ */ import_react2.default.createElement(Field, { label: "鉴权" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.auth, onChange: (e) => patch({ auth: e.target.value, key: "" }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "bearer" }, "Authorization · Bearer"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "google" }, "x-goog-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "key" }, "api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "xkey" }, "x-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "none" }, "无需密钥"))), ["gpt", "relay"].includes(draft.kind) && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "编辑接口" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.edits, onChange: (e) => patch({ edits: e.target.value }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "multipart" }, "表单上传（multipart）"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "json" }, "JSON（images 数组）"))), !venice && /* @__PURE__ */ import_react2.default.createElement(import_react2.default.Fragment, null, /* @__PURE__ */ import_react2.default.createElement(Field, { label: "固定请求路径（可选）" }, /* @__PURE__ */ import_react2.default.createElement(
       "input",
       {
         value: draft.path,
         placeholder: "/images/generations",
         onChange: (e) => patch({ path: e.target.value })
       }
-    )), /* @__PURE__ */ import_react2.default.createElement("p", { className: "ig-note" }, "留空按协议自动选择。填写后固定拼接在接口地址之后，生成和编辑共用。"))), /* @__PURE__ */ import_react2.default.createElement(ErrorLine, { error }), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(Btn, { className: "ig-grow", onClick: cancel }, "取消"), /* @__PURE__ */ import_react2.default.createElement(Btn, { type: "submit", icon: busy ? "spin" : "check", className: "ig-primary ig-grow" }, "保存连接")))
+    )), /* @__PURE__ */ import_react2.default.createElement("p", { className: "ig-note" }, "留空按协议自动选择。填写后固定拼接在接口地址之后，生成和编辑共用。")))), /* @__PURE__ */ import_react2.default.createElement(ErrorLine, { error }), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(Btn, { className: "ig-grow", onClick: cancel }, "取消"), /* @__PURE__ */ import_react2.default.createElement(Btn, { type: "submit", icon: busy ? "spin" : "check", className: "ig-primary ig-grow" }, "保存连接")))
   );
 }
 function Storage({ config, pickDirectory }) {
@@ -848,6 +931,7 @@ var translations = {
 function Options({ cap, opts, change }) {
   const [custom, setCustom] = (0, import_react3.useState)(false);
   const fields = cap.fields;
+  const venice = cap.protocol === "venice";
   function set(key, value) {
     const next = { ...opts };
     if (value === "" || value === void 0) delete next[key];
@@ -857,6 +941,8 @@ function Options({ cap, opts, change }) {
       delete next.area;
     }
     if (key === "output_format" && !["jpeg", "webp"].includes(value)) delete next.output_compression;
+    if (venice && key === "background" && value === "transparent" && next.output_format === "jpeg")
+      next.output_format = "png";
     if (key === "sequential") {
       delete next.thinking_mode;
       if (!value && next.n > 4) next.n = 4;
@@ -867,6 +953,8 @@ function Options({ cap, opts, change }) {
   function field(key) {
     const values = fields[key];
     const val = opts[key] ?? "";
+    const limit = cap.limits?.[key];
+    const preset = cap.defaults?.[key];
     if (key === "size" && (custom || val && !values.includes(val)))
       return /* @__PURE__ */ import_react3.default.createElement(Field, { key, label: "自定义尺寸" }, /* @__PURE__ */ import_react3.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react3.default.createElement(
         "input",
@@ -897,10 +985,11 @@ function Options({ cap, opts, change }) {
           value: val,
           onChange: (e) => set(key, e.target.value),
           rows: 2,
+          maxLength: limit?.max,
           placeholder: "不希望出现的内容"
         }
       ));
-    return /* @__PURE__ */ import_react3.default.createElement(Field, { key, label: labels[key] }, Array.isArray(values) ? /* @__PURE__ */ import_react3.default.createElement(
+    return /* @__PURE__ */ import_react3.default.createElement(Field, { key, label: venice && key === "prompt_extend" ? "提示词增强（额外收费）" : labels[key] }, Array.isArray(values) ? /* @__PURE__ */ import_react3.default.createElement(
       "select",
       {
         value: String(val),
@@ -917,17 +1006,18 @@ function Options({ cap, opts, change }) {
           );
         }
       },
-      /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, key === "response_format" && cap.defaultResponse ? "自动 · " + translations[cap.defaultResponse] : "默认"),
-      values.map((v) => /* @__PURE__ */ import_react3.default.createElement("option", { value: String(v), key: String(v) }, translations[v] ?? String(v).replace("x", " × "))),
+      /* @__PURE__ */ import_react3.default.createElement("option", { value: "" }, preset ? "默认 · " + (translations[preset] ?? preset) : key === "response_format" && cap.defaultResponse ? "自动 · " + translations[cap.defaultResponse] : "默认"),
+      values.filter((v) => !(venice && opts.background === "transparent" && v === "jpeg")).map((v) => /* @__PURE__ */ import_react3.default.createElement("option", { value: String(v), key: String(v) }, translations[v] ?? String(v).replace("x", " × "))),
       key === "size" && /* @__PURE__ */ import_react3.default.createElement("option", { value: "custom" }, "自定义…")
     ) : /* @__PURE__ */ import_react3.default.createElement(
       "input",
       {
         type: "number",
         value: val,
-        min: "0",
-        max: values === "integer" ? 2147483647 : 100,
-        placeholder: values === "integer" ? "随机" : "0–100",
+        min: limit?.min ?? 0,
+        step: values === "number" ? "any" : 1,
+        max: limit?.max ?? (values === "integer" ? 2147483647 : 100),
+        placeholder: limit?.exclusiveMin ? "大于 0，最多 " + limit.max : limit && key !== "seed" ? limit.min + "–" + limit.max : values === "integer" ? "随机" : "0–100",
         onChange: (e) => set(key, e.target.value === "" ? "" : Number(e.target.value))
       }
     ));
@@ -1144,7 +1234,7 @@ function History({ reuse, useImage }) {
   ))) : /* @__PURE__ */ import_react5.default.createElement(Btn, { icon: "edit", onClick: () => reuse(job) }, "复用提示词和参数"))), next && /* @__PURE__ */ import_react5.default.createElement(Btn, { disabled: busy, onClick: () => load(next) }, "加载更多"));
 }
 function Welcome({ connect }) {
-  return /* @__PURE__ */ import_react5.default.createElement("div", { className: "ig-empty" }, /* @__PURE__ */ import_react5.default.createElement("span", { className: "ig-mark" }, /* @__PURE__ */ import_react5.default.createElement(Icon, { size: 30 })), /* @__PURE__ */ import_react5.default.createElement("strong", null, "开始图片创作"), /* @__PURE__ */ import_react5.default.createElement("p", null, "连接图片模型，直接在这里生成，或在会话中让助手为你创作。"), /* @__PURE__ */ import_react5.default.createElement(Btn, { className: "ig-primary", icon: "plus", onClick: connect }, "添加第一个连接"), /* @__PURE__ */ import_react5.default.createElement("small", null, "GPT Image · MiniMax · Seedream · 万相", /* @__PURE__ */ import_react5.default.createElement("br", null), "Gemini · 自定义中转站"));
+  return /* @__PURE__ */ import_react5.default.createElement("div", { className: "ig-empty" }, /* @__PURE__ */ import_react5.default.createElement("span", { className: "ig-mark" }, /* @__PURE__ */ import_react5.default.createElement(Icon, { size: 30 })), /* @__PURE__ */ import_react5.default.createElement("strong", null, "开始图片创作"), /* @__PURE__ */ import_react5.default.createElement("p", null, "连接图片模型，直接在这里生成，或在会话中让助手为你创作。"), /* @__PURE__ */ import_react5.default.createElement(Btn, { className: "ig-primary", icon: "plus", onClick: connect }, "添加第一个连接"), /* @__PURE__ */ import_react5.default.createElement("small", null, "GPT Image · MiniMax · Seedream · 万相", /* @__PURE__ */ import_react5.default.createElement("br", null), "Gemini · Venice · 自定义中转站"));
 }
 function Studio({ config, update, pickDirectory }) {
   const [tab, go] = (0, import_react5.useState)("create");
@@ -1169,7 +1259,8 @@ function Studio({ config, update, pickDirectory }) {
   const output = (0, import_react5.useRef)();
   const p = config.profiles.find((o) => o.id === id) ?? config.profiles.find((o) => o.id === config.defaultId);
   const model = p?.models.includes(chosen) ? chosen : p?.models[0];
-  const cap = p && capabilities(p.kind, model, refs.length, opts);
+  const spec = p?.specs?.[model];
+  const cap = p && capabilities(p.kind, model, refs.length, opts, spec);
   const locked = busy || reading;
   function reset(nextId, nextModel = "") {
     select(nextId);
@@ -1204,8 +1295,10 @@ function Studio({ config, update, pickDirectory }) {
       if (p?.kind === "minimax" && !/image-01/i.test(model)) delete updated.prompt_extend;
       if (p?.kind === "wan" && updated.size === "4K") delete updated.size;
     } else delete updated.input_fidelity;
-    if (p && updated.n > capabilities(p.kind, model, next.length, updated).count) updated.n = 1;
-    if (updated.background === "transparent" && /5[.-]0[-.](pro|flash)/i.test(model) && next.length !== 1)
+    const nextCap = p && capabilities(p.kind, model, next.length, updated, spec);
+    if (p && updated.n > nextCap.count) updated.n = 1;
+    if (spec && !nextCap.fields.ratio) delete updated.ratio;
+    if (p?.kind !== "venice" && updated.background === "transparent" && /5[.-]0[-.](pro|flash)/i.test(model) && next.length !== 1)
       delete updated.background;
     options(updated);
     images(next);
@@ -1215,6 +1308,7 @@ function Studio({ config, update, pickDirectory }) {
     if (!p) return navigate("connections");
     navigate("create");
     fail("");
+    if (spec && !cap.required) return fail("请先选择 Venice 编辑模型，再添加历史图片。");
     if (refs.length >= cap.maxRefs) return fail("请更换支持更多参考图的模型或移除已有图片。");
     changeRefs([...refs, "asset:" + item.id]);
   }
@@ -1279,8 +1373,8 @@ function Studio({ config, update, pickDirectory }) {
       disabled: reading,
       onChange: (e) => reset(p.id, e.target.value)
     },
-    p.models.map((m) => /* @__PURE__ */ import_react5.default.createElement("option", { key: m }, m))
-  )), /* @__PURE__ */ import_react5.default.createElement(
+    p.models.map((m) => /* @__PURE__ */ import_react5.default.createElement("option", { key: m, value: m }, veniceLabel(m, p.specs)))
+  )), spec && /* @__PURE__ */ import_react5.default.createElement("p", { className: "ig-note" }, cap.required ? (refs.length > 1 ? "多图编辑 · 第一张为底图" : refs.length ? "单图编辑" : "编辑 · 请添加参考图") + "，最多 " + cap.maxRefs + " 张。" : "文生图 · 如需参考图，请选择编辑模型。", cap.limits.size && " 宽高应为 " + cap.limits.size.divisor + " 的倍数，单边最多 1280 像素。"), /* @__PURE__ */ import_react5.default.createElement(
     Prompt,
     {
       text: prompt,
@@ -1295,7 +1389,7 @@ function Studio({ config, update, pickDirectory }) {
       mask,
       setMask: cap.mask ? setMask : null
     }
-  ), (warning || over || cap.required && !refs.length) && /* @__PURE__ */ import_react5.default.createElement("p", { className: "ig-note" }, over ? "参考图过多，最多可用 " + cap.maxRefs + " 张。" : warning || "此模型需要参考图。"), /* @__PURE__ */ import_react5.default.createElement(Options, { key: p.id + model, cap, opts, change: options })), /* @__PURE__ */ import_react5.default.createElement(ErrorLine, { error }), /* @__PURE__ */ import_react5.default.createElement(ResponseButton, { id: responseId }), busy ? /* @__PURE__ */ import_react5.default.createElement("div", { className: "ig-row ig-working", role: "status" }, /* @__PURE__ */ import_react5.default.createElement(Icon, { name: "spin" }), /* @__PURE__ */ import_react5.default.createElement("span", { className: "ig-grow" }, "正在生成图片…"), /* @__PURE__ */ import_react5.default.createElement(Btn, { onClick: () => ctrl.current?.abort() }, "停止等待")) : /* @__PURE__ */ import_react5.default.createElement(
+  ), (warning || over || !spec && cap.required && !refs.length) && /* @__PURE__ */ import_react5.default.createElement("p", { className: "ig-note" }, over && spec && !cap.required ? "请选择编辑模型或移除参考图。" : over ? "参考图过多，最多可用 " + cap.maxRefs + " 张。" : warning || "此模型需要参考图。"), /* @__PURE__ */ import_react5.default.createElement(Options, { key: p.id + model, cap, opts, change: options })), /* @__PURE__ */ import_react5.default.createElement(ErrorLine, { error }), /* @__PURE__ */ import_react5.default.createElement(ResponseButton, { id: responseId }), busy ? /* @__PURE__ */ import_react5.default.createElement("div", { className: "ig-row ig-working", role: "status" }, /* @__PURE__ */ import_react5.default.createElement(Icon, { name: "spin" }), /* @__PURE__ */ import_react5.default.createElement("span", { className: "ig-grow" }, "正在生成图片…"), /* @__PURE__ */ import_react5.default.createElement(Btn, { onClick: () => ctrl.current?.abort() }, "停止等待")) : /* @__PURE__ */ import_react5.default.createElement(
     Btn,
     {
       className: "ig-primary ig-send",
@@ -1372,7 +1466,7 @@ function Approval({ matched: { pending, info, host, prompt } }) {
     }
   }
   const disabled = busy || !pending.answerable;
-  return /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig ig-review-wrap" }, /* @__PURE__ */ import_react6.default.createElement("section", { className: "ig-review", "aria-label": "图片生成审批" }, /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-review-scroll" }, /* @__PURE__ */ import_react6.default.createElement("header", { className: "ig-row" }, /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-mark" }, /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "art", size: 22 })), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-grow" }, /* @__PURE__ */ import_react6.default.createElement("strong", null, "允许生成图片？"), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-destination", title: info.target }, info.name, /* @__PURE__ */ import_react6.default.createElement("span", null, "·"), /* @__PURE__ */ import_react6.default.createElement("bdi", null, host))), /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-count" }, /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "stack", size: 14 }), n, " 张")), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-tags" }, [info.model, size?.replace("x", " × "), ratio, area, qualityLabel ?? quality].filter(Boolean).map((label, i) => /* @__PURE__ */ import_react6.default.createElement("span", { key: i }, label))), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-quote" }, /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-grow" }, "提示词"), /* @__PURE__ */ import_react6.default.createElement(Copy, { text: prompt })), /* @__PURE__ */ import_react6.default.createElement("p", { dir: "auto" }, prompt), more.negative_prompt && /* @__PURE__ */ import_react6.default.createElement(import_react6.default.Fragment, null, /* @__PURE__ */ import_react6.default.createElement("small", null, "反向提示词"), /* @__PURE__ */ import_react6.default.createElement("p", { dir: "auto" }, more.negative_prompt))), info.refs.length > 0 && /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-ref-list" }, info.refs.map((ref, i) => /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-row", key: i }, ref.token ? /* @__PURE__ */ import_react6.default.createElement("img", { alt: "参考图 " + (i + 1), src: srcFor(ref.token, true) }) : /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "link" }), /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-grow" }, ref.label)))), /* @__PURE__ */ import_react6.default.createElement("details", { className: "ig-details" }, /* @__PURE__ */ import_react6.default.createElement("summary", null, "请求详情", /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "down", size: 14 })), /* @__PURE__ */ import_react6.default.createElement("dl", null, /* @__PURE__ */ import_react6.default.createElement("dt", null, "接口"), /* @__PURE__ */ import_react6.default.createElement("dd", null, info.target), extras.filter(([k]) => k !== "negative_prompt").map(([k, v]) => /* @__PURE__ */ import_react6.default.createElement(import_react6.default.Fragment, { key: k }, /* @__PURE__ */ import_react6.default.createElement("dt", null, labels[k] ?? k), /* @__PURE__ */ import_react6.default.createElement("dd", null, typeof v === "boolean" ? v ? "开启" : "关闭" : v))))), /* @__PURE__ */ import_react6.default.createElement(ErrorLine, { error })), /* @__PURE__ */ import_react6.default.createElement("footer", { className: "ig-row" }, /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-note ig-grow" }, /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "shield", size: 15 }), "仅授权本次，可能产生费用"), /* @__PURE__ */ import_react6.default.createElement(Btn, { disabled, onClick: () => answer("rejected") }, "拒绝"), /* @__PURE__ */ import_react6.default.createElement(
+  return /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig ig-review-wrap" }, /* @__PURE__ */ import_react6.default.createElement("section", { className: "ig-review", "aria-label": "图片生成审批" }, /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-review-scroll" }, /* @__PURE__ */ import_react6.default.createElement("header", { className: "ig-row" }, /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-mark" }, /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "art", size: 22 })), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-grow" }, /* @__PURE__ */ import_react6.default.createElement("strong", null, "允许生成图片？"), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-destination", title: info.target }, info.name, /* @__PURE__ */ import_react6.default.createElement("span", null, "·"), /* @__PURE__ */ import_react6.default.createElement("bdi", null, host))), /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-count" }, /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "stack", size: 14 }), n, " 张")), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-tags" }, [info.model, size?.replace("x", " × "), ratio, area, qualityLabel ?? quality].filter(Boolean).map((label, i) => /* @__PURE__ */ import_react6.default.createElement("span", { key: i }, label))), info.feeNotice && /* @__PURE__ */ import_react6.default.createElement("p", { className: "ig-note" }, info.feeNotice), /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-quote" }, /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-grow" }, "提示词"), /* @__PURE__ */ import_react6.default.createElement(Copy, { text: prompt })), /* @__PURE__ */ import_react6.default.createElement("p", { dir: "auto" }, prompt), more.negative_prompt && /* @__PURE__ */ import_react6.default.createElement(import_react6.default.Fragment, null, /* @__PURE__ */ import_react6.default.createElement("small", null, "反向提示词"), /* @__PURE__ */ import_react6.default.createElement("p", { dir: "auto" }, more.negative_prompt))), info.refs.length > 0 && /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-ref-list" }, info.refs.map((ref, i) => /* @__PURE__ */ import_react6.default.createElement("div", { className: "ig-row", key: i }, ref.token ? /* @__PURE__ */ import_react6.default.createElement("img", { alt: "参考图 " + (i + 1), src: srcFor(ref.token, true) }) : /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "link" }), /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-grow" }, ref.label)))), /* @__PURE__ */ import_react6.default.createElement("details", { className: "ig-details" }, /* @__PURE__ */ import_react6.default.createElement("summary", null, "请求详情", /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "down", size: 14 })), /* @__PURE__ */ import_react6.default.createElement("dl", null, /* @__PURE__ */ import_react6.default.createElement("dt", null, "接口"), /* @__PURE__ */ import_react6.default.createElement("dd", null, info.target), extras.filter(([k]) => k !== "negative_prompt").map(([k, v]) => /* @__PURE__ */ import_react6.default.createElement(import_react6.default.Fragment, { key: k }, /* @__PURE__ */ import_react6.default.createElement("dt", null, labels[k] ?? k), /* @__PURE__ */ import_react6.default.createElement("dd", null, typeof v === "boolean" ? v ? "开启" : "关闭" : v))))), /* @__PURE__ */ import_react6.default.createElement(ErrorLine, { error })), /* @__PURE__ */ import_react6.default.createElement("footer", { className: "ig-row" }, /* @__PURE__ */ import_react6.default.createElement("span", { className: "ig-note ig-grow" }, /* @__PURE__ */ import_react6.default.createElement(Icon, { name: "shield", size: 15 }), "仅授权本次，可能产生费用"), /* @__PURE__ */ import_react6.default.createElement(Btn, { disabled, onClick: () => answer("rejected") }, "拒绝"), /* @__PURE__ */ import_react6.default.createElement(
     Btn,
     {
       disabled,

@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react'
+import { veniceLabel } from '../lib/venice.js'
 import { capabilities } from '../lib/catalog.js'
 import { Btn, Icon, ErrorLine, Gallery, Copy, api } from './shared.jsx'
 import { Connections } from './Connections.jsx'
@@ -161,7 +162,7 @@ function Welcome({ connect }) {
       <small>
         GPT Image · MiniMax · Seedream · 万相
         <br />
-        Gemini · 自定义中转站
+        Gemini · Venice · 自定义中转站
       </small>
     </div>
   )
@@ -190,7 +191,8 @@ function Studio({ config, update, pickDirectory }) {
   const output = useRef()
   const p = config.profiles.find((o) => o.id === id) ?? config.profiles.find((o) => o.id === config.defaultId)
   const model = p?.models.includes(chosen) ? chosen : p?.models[0]
-  const cap = p && capabilities(p.kind, model, refs.length, opts)
+  const spec = p?.specs?.[model]
+  const cap = p && capabilities(p.kind, model, refs.length, opts, spec)
   const locked = busy || reading
   function reset(nextId, nextModel = '') {
     select(nextId)
@@ -231,8 +233,16 @@ function Studio({ config, update, pickDirectory }) {
       if (p?.kind === 'minimax' && !/image-01/i.test(model)) delete updated.prompt_extend
       if (p?.kind === 'wan' && updated.size === '4K') delete updated.size
     } else delete updated.input_fidelity
-    if (p && updated.n > capabilities(p.kind, model, next.length, updated).count) updated.n = 1
-    if (updated.background === 'transparent' && /5[.-]0[-.](pro|flash)/i.test(model) && next.length !== 1)
+    const nextCap = p && capabilities(p.kind, model, next.length, updated, spec)
+    if (p && updated.n > nextCap.count) updated.n = 1
+    // 部分编辑模型仅在多图合成时允许指定画幅。
+    if (spec && !nextCap.fields.ratio) delete updated.ratio
+    if (
+      p?.kind !== 'venice' &&
+      updated.background === 'transparent' &&
+      /5[.-]0[-.](pro|flash)/i.test(model) &&
+      next.length !== 1
+    )
       delete updated.background
     options(updated)
     images(next)
@@ -242,6 +252,7 @@ function Studio({ config, update, pickDirectory }) {
     if (!p) return navigate('connections')
     navigate('create')
     fail('')
+    if (spec && !cap.required) return fail('请先选择 Venice 编辑模型，再添加历史图片。')
     if (refs.length >= cap.maxRefs) return fail('请更换支持更多参考图的模型或移除已有图片。')
     changeRefs([...refs, 'asset:' + item.id])
   }
@@ -330,10 +341,28 @@ function Studio({ config, update, pickDirectory }) {
                   onChange={(e) => reset(p.id, e.target.value)}
                 >
                   {p.models.map((m) => (
-                    <option key={m}>{m}</option>
+                    <option key={m} value={m}>
+                      {veniceLabel(m, p.specs)}
+                    </option>
                   ))}
                 </select>
               </div>
+              {spec && (
+                <p className="ig-note">
+                  {cap.required
+                    ? (refs.length > 1
+                        ? '多图编辑 · 第一张为底图'
+                        : refs.length
+                          ? '单图编辑'
+                          : '编辑 · 请添加参考图') +
+                      '，最多 ' +
+                      cap.maxRefs +
+                      ' 张。'
+                    : '文生图 · 如需参考图，请选择编辑模型。'}
+                  {cap.limits.size &&
+                    ' 宽高应为 ' + cap.limits.size.divisor + ' 的倍数，单边最多 1280 像素。'}
+                </p>
+              )}
               <Prompt
                 text={prompt}
                 edit={edit}
@@ -347,9 +376,13 @@ function Studio({ config, update, pickDirectory }) {
                 mask={mask}
                 setMask={cap.mask ? setMask : null}
               />
-              {(warning || over || (cap.required && !refs.length)) && (
+              {(warning || over || (!spec && cap.required && !refs.length)) && (
                 <p className="ig-note">
-                  {over ? '参考图过多，最多可用 ' + cap.maxRefs + ' 张。' : warning || '此模型需要参考图。'}
+                  {over && spec && !cap.required
+                    ? '请选择编辑模型或移除参考图。'
+                    : over
+                      ? '参考图过多，最多可用 ' + cap.maxRefs + ' 张。'
+                      : warning || '此模型需要参考图。'}
                 </p>
               )}
               <Options key={p.id + model} cap={cap} opts={opts} change={options} />

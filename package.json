@@ -1,8 +1,8 @@
 {
   "name": "dsh-image-gen",
-  "version": "1.2.2",
+  "version": "1.3.0",
   "private": true,
-  "description": "图片创作 · 在 DeepSeek Harness 侧边栏和会话里使用 GPT Image、MiniMax、Seedream、万相及兼容服务。",
+  "description": "图片创作 · 在 DeepSeek Harness 侧边栏和会话里使用 GPT Image、MiniMax、Seedream、万相、Gemini、Venice 及兼容服务。",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -44,6 +44,7 @@
     "dsh-plugin",
     "image-generation",
     "seedream",
+    "venice",
     "wan",
     "minimax",
     "gpt-image"

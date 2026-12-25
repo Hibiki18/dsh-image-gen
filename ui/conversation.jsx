@@ -76,6 +76,7 @@ export function Approval({ matched: { pending, info, host, prompt } }) {
                 <span key={i}>{label}</span>
               ))}
           </div>
+          {info.feeNotice && <p className="ig-note">{info.feeNotice}</p>}
           <div className="ig-quote">
             <div className="ig-row">
               <span className="ig-grow">提示词</span>
