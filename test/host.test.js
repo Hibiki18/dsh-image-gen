@@ -78,6 +78,7 @@ async function listen(t, handler) {
   )
   return 'http://127.0.0.1:' + server.address().port
 }
+
 test('Venice 能力随连接持久化，会话本地查参，审批与真实请求路径一致，兼容多张与二进制结果', async (t) => {
   const calls = []
   const specs = {
@@ -117,6 +118,61 @@ test('Venice 能力随连接持久化，会话本地查参，审批与真实请�
   f.approval.request = async () => 'rejected'
   await assert.rejects(f.tool.execute({ model: 'edit', prompt, images }, f.exec), /拒绝/)
   assert.equal(calls.length, 3)
+})
+
+test('Grok 读取图片模型，侧栏生成和会话编辑使用原生 JSON 并保存结果', async (t) => {
+  const origin = 'https://api.grok.com/v1'
+  const image2 = 'grok-imagine-image-2.0'
+  const calls = []
+  const f = await fixture(t, { kind: 'grok', base: origin, models: [image2, 'grok-imagine-image'] }, {
+    fetcher: async (url, init) => {
+      assert.equal(init.headers.Authorization, 'Bearer ' + key)
+      assert.equal(init.redirect, 'error')
+      calls.push({ url, method: init.method, body: init.body && JSON.parse(init.body) })
+      if (init.method === 'GET') return response({ models: [{ id: image2 }] })
+      assert.equal(init.headers['Content-Type'], 'application/json')
+      return response(sample)
+    },
+  })
+  assert.deepEqual(await f.service.models({ id: f.profile.id }, f.exec.signal), [image2])
+  assert.deepEqual(calls[0], { url: origin + '/image-generation-models', method: 'GET', body: undefined })
+
+  const gallery = await f.manual({ ratio: '16:9', area: '1.5K', quality: 'low', response_format: 'b64_json' })
+  assert.ok(gallery.images[0].id)
+  assert.deepEqual(calls[1], {
+    url: origin + '/images/generations',
+    method: 'POST',
+    body: { model: image2, prompt, n: 1, aspect_ratio: '16:9', resolution: '1.5k', quality: 'low', response_format: 'b64_json' },
+  })
+
+  const file = join(f.root, 'source.png')
+  await writeFile(file, decode(b64).bytes)
+  const inline = 'data:image/png;base64,' + b64
+  await f.tool.execute({ prompt, images: [file], area: '2K' }, f.exec)
+  assert.match(f.asks[0].reason, /api\.grok\.com\/v1\/images\/edits/)
+  assert.deepEqual(calls[2].body, {
+    model: image2, prompt, n: 1, resolution: '2k', image: { type: 'image_url', url: inline },
+  })
+
+  const remote = 'https://example.org/reference.webp'
+  const result = await f.tool.execute({ prompt, images: [remote, file], ratio: '3:2' }, f.exec)
+  assert.ok(result.images[0].id)
+  assert.equal(calls[3].url, origin + '/images/edits')
+  assert.deepEqual(calls[3].body, {
+    model: image2, prompt, n: 1, aspect_ratio: '3:2',
+    images: [{ type: 'image_url', url: remote }, { type: 'image_url', url: inline }],
+  })
+  assert.equal(f.asks.length, 2)
+
+  const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+  await assert.rejects(f.manual({ images: [gif] }), /PNG、JPEG 或 WebP/)
+  await assert.rejects(f.manual({ images: [remote], ratio: '1:1' }), /不支持参数 ratio/)
+  await assert.rejects(f.manual({ images: Array(6).fill(remote) }), /最多支持 5 张/)
+  await assert.rejects(f.manual({ model: 'grok-imagine-image', quality: 'low' }), /不支持参数 quality/)
+  const edit = { ...f.profile, action: 'save' }
+  await assert.rejects(f.service.connections.update({ ...edit, auth: 'none' }), /Bearer API Key/)
+  await assert.rejects(f.service.connections.update({ ...edit, path: '/images/edits' }), /留空固定请求路径/)
+  assert.equal(calls.length, 4)
 })
 
 test('内置 imagegen 由技能目录发现，支持模型与手动加载，正文不进入目录', async () => {

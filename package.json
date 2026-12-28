@@ -2,7 +2,7 @@
   "name": "dsh-image-gen",
   "version": "1.3.0",
   "private": true,
-  "description": "图片创作 · 在 DeepSeek Harness 侧边栏和会话里使用 GPT Image、MiniMax、Seedream、万相、Gemini、Venice 及兼容服务。",
+  "description": "图片创作 · 在 DeepSeek Harness 侧边栏和会话里使用 Grok Imagine、GPT Image、MiniMax、Seedream、万相、Gemini、Venice 及兼容服务。",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -47,6 +47,13 @@
     "venice",
     "wan",
     "minimax",
+    "grok",
     "gpt-image"
+  ],
+  "dependencies": {
+    "undici": "7.30.5"
+  },
+  "bundleDependencies": [
+    "undici"
   ]
 }

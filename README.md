@@ -19,7 +19,7 @@
   <img src="docs/conversation.png" width="69%" alt="会话中直接预览并下载生成的山谷插画">
 </p>
 
-支持 GPT Image、MiniMax、Seedream、通义万相、Gemini、Venice 和兼容中转站。插件会下载图片链接或解码 Base64，将原图保存到本机。你可以从历史里挑一张继续编辑，也可以复用上次的提示词和参数。
+支持 Grok Imagine、GPT Image、MiniMax、Seedream、通义万相、Gemini、Venice 和兼容中转站。插件会下载图片链接或解码 Base64，将原图保存到本机。你可以从历史里挑一张继续编辑，也可以复用上次的提示词和参数。
 
 > **费用提示**　侧栏点击「生成」会直接提交。助手通过本插件发起的每次生成都需要单独批准。请先核对站点、模型和张数，费用由你选择的图片服务收取。
 
@@ -28,7 +28,7 @@
 面向 Windows 上的 DeepSeek Harness 桌面版及本机 Web 版，适配版本为 `0.3.0-rc.3`。安装包内已包含编译好的前端，无需单独安装 Node.js。使用前请准备图片服务的 API Key。
 
 1. **下载并解压。** 从 [Releases](https://github.com/Hibiki18/dsh-image-gen/releases/latest) 下载对应版本的 `dsh-image-gen-*.tgz`，解压到固定目录。如果第一次解压得到 `.tar` 文件，再解压一次。
-2. **添加插件。** 打开 DSH 的 **插件 → 添加插件 → 本地文件夹**，选择解压后的 `package` 文件夹。选中的目录里应直接包含 `package.json`、`index.js`、`client.js` 和 `cordis.patch.yml`。使用源码 ZIP 时选择包含这些文件的仓库根目录。
+2. **添加插件。** 打开 DSH 的 **插件 → 添加插件 → 本地文件夹**，选择解压后的 `package` 文件夹。选中的目录里应直接包含 `package.json`、`index.js`、`client.js` 和 `cordis.patch.yml`。使用源码 ZIP 时，先在仓库根目录运行 `npm ci`，再选择该目录。
 3. **启用并重启。** 启用 `dsh-image-gen`，从系统托盘完全退出 DSH，再重新打开。请保留安装目录，DSH 通过本地链接加载插件。
 4. **打开图片创作。** 在会话右上角展开右侧栏，新建标签页并选择 **图片创作**。已有会话也可点击输入区下方的 **生图**。
 
@@ -79,6 +79,7 @@ $folder = (Get-Location).Path.Replace('\', '/')
 | [万相 Wan](https://help.aliyun.com/zh/model-studio/wan-image-generation-and-editing-api-reference) | 2.7 生成与编辑、2.6 文生图或编辑、旧版异步任务 | `wan2.6-image` 需要参考图。纯文字可选 `wan2.6-t2i`。百炼专属地址保留 `/api/v1`。 |
 | [Gemini](https://ai.google.dev/gemini-api/docs/image-generation) | 原生 `generateContent` | 通常使用 `/v1beta` 前缀和 `x-goog-api-key`，从 `inlineData` 解码图片。 |
 | [Venice](https://docs.venice.ai/api-reference/endpoint/image/generate) | 原生文生图、[单图编辑](https://docs.venice.ai/api-reference/endpoint/image/edit)、[多图编辑](https://docs.venice.ai/api-reference/endpoint/image/multi-edit) | 自动读取图片模型目录，按模型显示尺寸、画幅、分辨率、画质和参考图上限。 |
+| [Grok Imagine](https://docs.grok.com/developers/model-capabilities/images/generation) | 文生图、单图和多图编辑 | 使用 xAI API Key，最多五张参考图，可按模型选择画幅、分辨率、画质和返回方式。 |
 | 中转站 · Images | 兼容 OpenAI Images 的同步生成和编辑 | 按站点要求选择 multipart 或 JSON 编辑方式，可指定 URL 或 Base64 返回。 |
 | 中转站 · Chat | 通过 `/chat/completions` 返回图片 | 支持消息图片块、图片链接和 Markdown 图片。站点要求时可开启图文输出。 |
 
@@ -87,6 +88,12 @@ $folder = (Get-Location).Path.Replace('\', '/')
 1. 添加连接时选择 **Venice**，保留 `https://api.venice.ai/api/v1` 和 Bearer 鉴权。插件会匿名读取[公开模型目录](https://docs.venice.ai/api-reference/endpoint/models/list)，在文生图和编辑两类中各预选首个可用模型。填入自己的 API Key，按需搜索、添加或移除模型，再保存连接。
 2. 选择标有「文生图」的模型可一次申请 1–4 张。选择「编辑」模型并添加一张参考图可做单图编辑。输入多张图时，第一张是底图，后续图片按顺序提交。编辑每次输出一张。会话里可明确指定连接和编辑模型 ID。
 3. 画幅、分辨率、画质等以连接保存时的模型能力为准。需要更新时，在编辑连接里点击 **从站点读取模型** 并保存。目录仅表示站点公布了该模型，实际可用性取决于密钥权限。高画质和高分辨率可能影响计费，提示词增强和联网搜索可能额外收费。
+
+### 配置 Grok Imagine
+
+添加连接时选择 **Grok Imagine**，保留 `https://api.grok.com/v1`，填入 xAI API Key。默认模型为 `grok-imagine-image-2.0`，点击 **从站点读取模型** 可查看该 Key 可用的图片模型。
+
+空参考图时生成新图。添加一张时沿用原图画幅，添加两到五张时可指定新画幅。参考图可使用公开链接、会话附件、本地 PNG、JPEG、WebP 或历史图片。Windows 下 HTTPS 图片 API 请求和 Grok 官方图片下载可自动使用当前用户启用的手动系统代理，并遵守代理例外。
 
 ### 中转站地址怎么填
 

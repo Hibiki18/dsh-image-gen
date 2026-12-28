@@ -126,15 +126,17 @@ function Form({ current, save, cancel }) {
         <p className="ig-note">
           {venice
             ? '自动读取文生图和编辑模型，各预选首个可用模型。可搜索添加，保存后按所选模型显示参数。'
-            : draft.kind === 'wan'
-              ? '支持百炼地域或工作空间专属地址，保留 /api/v1。'
-              : draft.kind === 'minimax'
-                ? '国际站可填 https://api.minimax.io/v1。'
-                : draft.kind === 'relay'
-                  ? '适用于 /images/generations 及 /images/edits。'
-                  : draft.kind === 'chat'
-                    ? '适用于 /chat/completions 返回的图片或 Markdown 图片。'
-                    : '中转站也可使用此协议，按服务商要求填写版本路径。'}
+            : draft.kind === 'grok'
+              ? '使用 xAI API Key，支持文生图和最多五张参考图编辑。'
+              : draft.kind === 'wan'
+                ? '支持百炼地域或工作空间专属地址，保留 /api/v1。'
+                : draft.kind === 'minimax'
+                  ? '国际站可填 https://api.minimax.io/v1。'
+                  : draft.kind === 'relay'
+                    ? '适用于 /images/generations 及 /images/edits。'
+                    : draft.kind === 'chat'
+                      ? '适用于 /chat/completions 返回的图片或 Markdown 图片。'
+                      : '中转站也可使用此协议，按服务商要求填写版本路径。'}
         </p>
         {draft.auth !== 'none' && (
           <Field label="API Key">
@@ -239,7 +241,7 @@ function Form({ current, save, cancel }) {
             {fetched.length ? '（' + fetched.length + '）' : ''}
           </Btn>
         </div>
-        <details className="ig-details">
+        <details className="ig-details" hidden={draft.kind === 'grok'}>
           <summary>
             高级连接选项
             <Icon name="down" />
