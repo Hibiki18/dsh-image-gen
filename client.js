@@ -92,6 +92,11 @@ var providers = {
     auth: "google",
     models: ["gemini-3.1-flash-image", "gemini-3-pro-image", "gemini-2.5-flash-image"]
   },
+  grok: {
+    label: "Grok Imagine",
+    base: "https://api.grok.com/v1",
+    models: ["grok-imagine-image-2.0", "grok-imagine-image", "grok-imagine-image-quality"]
+  },
   relay: { label: "中转站 · Images", base: "", models: ["gpt-image-2", "gpt-image-1.5", "gpt-image-1"] },
   chat: { label: "中转站 · Chat", base: "", models: ["gemini-3.1-flash-image", "gemini-3-pro-image"] }
 };
@@ -215,6 +220,15 @@ function capabilities(kind, model, refs = 0, opts = {}) {
     maxRefs = 14;
     fields = { ratio: [...ratios, "4:5", "5:4"] };
     if (!model.includes("2.5")) fields.area = ["1K", "2K", "4K"];
+  } else if (kind === "grok") {
+    const image2 = /^grok-imagine-image-2\.0(?:-|$)/i.test(model);
+    maxRefs = 5;
+    fields = {
+      area: image2 ? ["1K", "1.5K", "2K"] : ["1K", "2K"],
+      response_format: response
+    };
+    if (refs !== 1) fields.ratio = ["auto", ...ratios, "1:2", "2:1", "9:19.5", "19.5:9", "9:20", "20:9", "5:2"];
+    if (image2) fields.quality = ["auto", "low", "medium"];
   } else if (kind === "chat") {
     count = 1;
     fields = { ratio: ratios, area: ["1K", "2K", "4K"], modalities: flag };
@@ -483,7 +497,7 @@ function Form({ current, save, cancel }) {
           replace([]);
         }
       }
-    )), /* @__PURE__ */ import_react2.default.createElement("p", { className: "ig-note" }, draft.kind === "wan" ? "支持百炼地域或工作空间专属地址，保留 /api/v1。" : draft.kind === "minimax" ? "国际站可填 https://api.minimax.io/v1。" : draft.kind === "relay" ? "适用于 /images/generations 及 /images/edits。" : draft.kind === "chat" ? "适用于 /chat/completions 返回的图片或 Markdown 图片。" : "中转站也可使用此协议，按服务商要求填写版本路径。"), draft.auth !== "none" && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "API Key" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(
+    )), /* @__PURE__ */ import_react2.default.createElement("p", { className: "ig-note" }, draft.kind === "grok" ? "使用 xAI API Key，支持文生图和最多五张参考图编辑。" : draft.kind === "wan" ? "支持百炼地域或工作空间专属地址，保留 /api/v1。" : draft.kind === "minimax" ? "国际站可填 https://api.minimax.io/v1。" : draft.kind === "relay" ? "适用于 /images/generations 及 /images/edits。" : draft.kind === "chat" ? "适用于 /chat/completions 返回的图片或 Markdown 图片。" : "中转站也可使用此协议，按服务商要求填写版本路径。"), draft.auth !== "none" && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "API Key" }, /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-row" }, /* @__PURE__ */ import_react2.default.createElement(
       "input",
       {
         type: reveal ? "text" : "password",
@@ -554,7 +568,7 @@ function Form({ current, save, cancel }) {
       },
       "从站点读取模型",
       fetched.length ? "（" + fetched.length + "）" : ""
-    )), /* @__PURE__ */ import_react2.default.createElement("details", { className: "ig-details" }, /* @__PURE__ */ import_react2.default.createElement("summary", null, "高级连接选项", /* @__PURE__ */ import_react2.default.createElement(Icon, { name: "down" })), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-stack" }, /* @__PURE__ */ import_react2.default.createElement(Field, { label: "鉴权" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.auth, onChange: (e) => patch({ auth: e.target.value, key: "" }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "bearer" }, "Authorization · Bearer"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "google" }, "x-goog-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "key" }, "api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "xkey" }, "x-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "none" }, "无需密钥"))), ["gpt", "relay"].includes(draft.kind) && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "编辑接口" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.edits, onChange: (e) => patch({ edits: e.target.value }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "multipart" }, "表单上传（multipart）"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "json" }, "JSON（images 数组）"))), /* @__PURE__ */ import_react2.default.createElement(Field, { label: "固定请求路径（可选）" }, /* @__PURE__ */ import_react2.default.createElement(
+    )), /* @__PURE__ */ import_react2.default.createElement("details", { className: "ig-details", hidden: draft.kind === "grok" }, /* @__PURE__ */ import_react2.default.createElement("summary", null, "高级连接选项", /* @__PURE__ */ import_react2.default.createElement(Icon, { name: "down" })), /* @__PURE__ */ import_react2.default.createElement("div", { className: "ig-stack" }, /* @__PURE__ */ import_react2.default.createElement(Field, { label: "鉴权" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.auth, onChange: (e) => patch({ auth: e.target.value, key: "" }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "bearer" }, "Authorization · Bearer"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "google" }, "x-goog-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "key" }, "api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "xkey" }, "x-api-key"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "none" }, "无需密钥"))), ["gpt", "relay"].includes(draft.kind) && /* @__PURE__ */ import_react2.default.createElement(Field, { label: "编辑接口" }, /* @__PURE__ */ import_react2.default.createElement("select", { value: draft.edits, onChange: (e) => patch({ edits: e.target.value }) }, /* @__PURE__ */ import_react2.default.createElement("option", { value: "multipart" }, "表单上传（multipart）"), /* @__PURE__ */ import_react2.default.createElement("option", { value: "json" }, "JSON（images 数组）"))), /* @__PURE__ */ import_react2.default.createElement(Field, { label: "固定请求路径（可选）" }, /* @__PURE__ */ import_react2.default.createElement(
       "input",
       {
         value: draft.path,
@@ -1199,6 +1213,7 @@ function Studio({ config, update, pickDirectory }) {
   function changeRefs(next) {
     const updated = { ...opts };
     if (!next.length || next[0] !== refs[0]) setMask("");
+    if (p?.kind === "grok" && next.length === 1) delete updated.ratio;
     if (next.length) {
       delete updated.thinking_mode;
       if (p?.kind === "minimax" && !/image-01/i.test(model)) delete updated.prompt_extend;

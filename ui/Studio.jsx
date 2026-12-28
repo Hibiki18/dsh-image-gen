@@ -226,6 +226,7 @@ function Studio({ config, update, pickDirectory }) {
   function changeRefs(next) {
     const updated = { ...opts }
     if (!next.length || next[0] !== refs[0]) setMask('')
+    if (p?.kind === 'grok' && next.length === 1) delete updated.ratio
     if (next.length) {
       delete updated.thinking_mode
       if (p?.kind === 'minimax' && !/image-01/i.test(model)) delete updated.prompt_extend
