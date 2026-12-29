@@ -27,7 +27,7 @@
       var _a2;
       return n.type === "text" && ((_a2 = n.text) == null ? void 0 : _a2.startsWith("添加 · "));
     });
-    const scene = area === "history" ? has("reference") ? "detail" : "history" : area === "connections" ? isAdding ? "add" : "connections" : has("submit") ? "review" : has("clearRefs") ? "ref" : "create";
+    const scene = has("responseBack") ? "response" : area === "history" ? has("reuse") ? "detail" : "history" : area === "connections" ? isAdding ? "add" : "connections" : has("submit") ? "review" : has("clearRefs") ? "ref" : "create";
     const isCreator = ((_b = form2 == null ? void 0 : form2.submit) == null ? void 0 : _b.id) === "review";
     const source = isCreator ? body.find((n) => n.type === "list" && actionIs(n.items[0], "profiles")) : null;
     return { nav, body, scene, form: form2, source, area, isCreator };
@@ -112,11 +112,11 @@
       ];
     } else if (scene === "detail") {
       content = compactDetail(body);
-    } else if (area === "connections") {
+    } else if (area === "connections" || scene === "response") {
       content = body.map((n) => n.type === "actions" && n.items.length === 2 ? { ...n, bar: "text-tools" } : n);
     } else if (scene === "history") {
       const tiles = body.find((n) => n.type === "gallery");
-      if (tiles) content = body.map((n) => n.type === "list" ? { type: "collapsible", label: "全部记录", children: [n] } : n);
+      if (tiles) content = body.map((n) => n.type === "list" && tiles.items.length === n.items.length ? { type: "collapsible", label: "全部记录", children: [n] } : n);
     }
     return { ...view, scene, children: [tabs, ...content] };
   }
@@ -338,6 +338,8 @@
         }
         case "text":
           return el("p", (_a = node.tone) != null ? _a : node.style ? "heading" : "", node.text);
+        case "codeBlock":
+          return el("pre", "response-body", node.code);
         case "callout":
           return el("div", "callout " + node.tone, node.text);
         case "emptyState": {
@@ -354,6 +356,7 @@
           const list = el("div", "list");
           for (const item of node.items) {
             const row = button("", item.icon, () => click(item), "item" + (item.subtitle ? " double" : ""));
+            if (item.action) row.dataset.action = item.action.id;
             const head = el("div", "item-label");
             head.append(el("span", "", item.title));
             if (item.subtitle) head.append(el("small", "", item.subtitle));

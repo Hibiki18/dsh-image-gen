@@ -16,6 +16,7 @@ h2,p,h3{margin:0}
 .form{gap:16px}
 .stack>*,.form>*{flex:none;min-width:0}
 .content p{white-space:pre-wrap;line-height:1.53}
+.response-body{margin:0;padding:12px;max-height:44vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:calc(13px * var(--fs))/1.55 monospace;border-radius:12px;background:var(--well);border:1px solid var(--line)}
 .content .heading{font-size:calc(16px * var(--fs));font-weight:600}
 .phone .muted{color:var(--dim);font-size:calc(12px * var(--fs))}
 .actions,.segment-row{display:flex;gap:12px}

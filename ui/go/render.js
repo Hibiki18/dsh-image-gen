@@ -163,6 +163,7 @@ export function drawPanel(root, view, ui) {
         return box
       }
       case 'text': return el('p', node.tone ?? (node.style ? 'heading' : ''), node.text)
+      case 'codeBlock': return el('pre', 'response-body', node.code)
       case 'callout': return el('div', 'callout ' + node.tone, node.text)
       case 'emptyState': {
         const empty = el('div', 'empty')
@@ -178,6 +179,7 @@ export function drawPanel(root, view, ui) {
         const list = el('div', 'list')
         for (const item of node.items) {
           const row = button('', item.icon, () => click(item), 'item' + (item.subtitle ? ' double' : ''))
+          if (item.action) row.dataset.action = item.action.id
           const head = el('div', 'item-label')
           head.append(el('span', '', item.title))
           if (item.subtitle) head.append(el('small', '', item.subtitle))

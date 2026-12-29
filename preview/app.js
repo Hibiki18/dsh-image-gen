@@ -171,7 +171,7 @@ async function send(action, payload, root) {
     let shouldRefresh = false
     for (const e of [result].flat()) {
       if (e?.type === 'refresh') shouldRefresh = true
-      if (e?.type === 'toast') toast(action.id === 'download' ? '模拟下载，不写入文件。' : e.text)
+      if (e?.type === 'toast') toast(['download', 'downloadResponse'].includes(action.id) ? '模拟下载，不写入文件。' : e.text)
       if (e?.type === 'pickImage') album(e, root, action.id === 'pickMask')
       if (e?.type === 'pickFile') {
         const box = sheet(root, '模拟导入')
@@ -181,8 +181,9 @@ async function send(action, payload, root) {
       if (e?.type === 'open') toast('离线预览不跳转到宿主。')
       if (e?.type === 'attach') toast('已模拟添加到会话输入框。')
       if (e?.copy) {
-        try { await navigator.clipboard.writeText(e.copy); toast('提示词已复制') }
-        catch { const box = sheet(root, '复制提示词'); box.append(el('p', '', e.copy)) }
+        const label = action.id === 'copyResponse' ? '响应' : '提示词'
+        try { await navigator.clipboard.writeText(e.copy); toast(label + '已复制') }
+        catch { const box = sheet(root, '复制' + label); box.append(el('p', '', e.copy)) }
       }
     }
     if (shouldRefresh) await refresh()
@@ -257,6 +258,7 @@ function render() {
     })
     f.scroll.scrollTop = changed ? 0 : oldScroll
     $('.go-back', f.frame).onclick = () => {
+      if (scene === 'response') return send(walk(view).find((n) => n.id === 'responseBack'), {}, f.root)
       if (scene === 'create' && source) {
         f.scroll.scrollTop = 0
         return toast('已在创作首页。预览不会退出浏览器。')

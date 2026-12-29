@@ -63,16 +63,24 @@ export function thumbnailQueue() {
 
 export const downloads = '/sdcard/Download'
 
-// 文件选择器只授予临时读取权限。保存原图是另一次明确点按，仅写已授权的公共下载目录。
-export async function exportOriginal(id, image, root = downloads) {
-  check(idPattern.test(id) && ['png', 'jpg', 'webp', 'gif'].includes(image.ext), '图片编号无效。')
+// 仅在用户明确点按保存后写入已授权的公共下载目录，不覆盖已有文件。
+async function saveDownload(root, save) {
   try {
     const folder = join(await realpath(root), 'DSH-Image-Gen')
     await mkdir(folder, { mode: 0o700 }).catch((e) => { if (e.code !== 'EEXIST') throw e })
     check(await realpath(folder) === folder, '下载目录已变化。')
-    await writeFile(join(folder, id + '.' + image.ext), image.bytes, { flag: 'wx', mode: 0o600 })
+    await save(folder)
   } catch (e) {
     check(e.code !== 'EEXIST', '同名文件已存在，请到下载目录查看。')
     check(false, '无法写入下载目录。请检查本机「访问手机文件」权限，或在网页版历史中下载。')
   }
+}
+
+export async function exportOriginal(id, image, root = downloads) {
+  check(idPattern.test(id) && ['png', 'jpg', 'webp', 'gif'].includes(image.ext), '图片编号无效。')
+  await saveDownload(root, (folder) => writeFile(join(folder, id + '.' + image.ext), image.bytes, { flag: 'wx', mode: 0o600 }))
+}
+
+export async function exportResponse(responses, job, stage, root = downloads) {
+  await saveDownload(root, (folder) => responses.exportFile(job, stage, folder))
 }

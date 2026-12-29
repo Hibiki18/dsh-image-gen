@@ -10,7 +10,7 @@ import { decode } from '../lib/images.js'
 import { providers, NODE } from '../lib/catalog.js'
 import { installStudio } from '../mobile/studio.js'
 import { Config, INBOX } from '../mobile/config.js'
-import { exportOriginal } from '../mobile/media.js'
+import { exportOriginal, exportResponse } from '../mobile/media.js'
 
 const sdk = process.env.DSH_GO_SDK
 const kit = (module) => import(pathToFileURL(resolve(sdk, 'lib', module + '.js')))
@@ -479,6 +479,71 @@ test('添加页允许无需鉴权的站点和直接手填模型，未保存前�
   assert.equal(f.requests.length, 1)
 })
 
+const responseBody = (view) => nodes(view).find((n) => n.type === 'codeBlock')?.code
+
+test('失败后直接看脱敏原文，历史可重开，复制和保存不请求上游，不接受自选路径或过期动作', async (t) => {
+  const text = '<script>example()</script> ' + key + ' https://img.example/a?sig=test'
+  const f = await fixture(t, { send: () => new Response(text, { status: 502 }) })
+  await f.submit('review', { prompt: '测试失败' })
+  await f.tap('submit')
+  const failure = await f.ready('review')
+  assert.match(JSON.stringify(failure), /查看原始响应/)
+  assert.doesNotMatch(JSON.stringify(failure), /example\(\)/)
+  await f.invoke(await f.action('response'), { id: '../other', stage: 'query' })
+  const view = await f.view()
+  const expected = text.replace(key, '[REDACTED]')
+  assert.match(JSON.stringify(view), /HTTP 502/)
+  assert.equal(responseBody(view), expected)
+  const copy = await f.action('copyResponse')
+  const [result] = await f.invoke(copy)
+  assert.equal(result.copy ?? result.text, expected)
+  await f.tap('responseBack')
+  assert.ok(!(await f.invoke(copy)).some((r) => r.copy || r.type === 'copy'))
+  await f.tap('history')
+  await f.tap('detail')
+  await f.tap('response')
+  assert.equal(responseBody(await f.view()), expected)
+  const { responses } = f.service.gallery
+  const [job] = (await f.service.gallery.page()).items
+  await exportResponse(responses, job, 'submit', f.root)
+  const file = join(f.root, 'DSH-Image-Gen', job.id + '-submit.txt')
+  assert.equal(await readFile(file, 'utf8'), expected)
+  await assert.rejects(exportResponse(responses, job, 'submit', f.root), /同名/)
+  await f.tap('responseBack')
+  await responses.remove(job.id)
+  await f.tap('response')
+  const missing = await f.view()
+  assert.match(JSON.stringify(missing), /丢失/)
+  assert.equal(responseBody(missing), undefined)
+  await f.tap('responseBack')
+  assert.equal(f.requests.length, 1)
+})
+
+test('大响应分页保留跨边界的中文、表情和末页，不将正文放入详情或草稿', async (t) => {
+  const text = 'a'.repeat(3071) + '🌈' + 'b'.repeat(3067) + '月末'
+  const f = await fixture(t, { send: () => new Response(text, { status: 500 }) })
+  await f.submit('review', { prompt: '夜空' })
+  await f.tap('submit')
+  await f.ready('response')
+  await f.tap('response')
+  const first = responseBody(await f.view())
+  assert.ok(first.endsWith('🌈'))
+  await f.tap('response')
+  const middle = responseBody(await f.view())
+  await f.tap('response', 1)
+  const last = responseBody(await f.view())
+  assert.equal(first + middle + last, text)
+  await f.tap('response', 1)
+  assert.equal(responseBody(await f.view()), first)
+  await f.tap('response', 1)
+  assert.equal(responseBody(await f.view()), last)
+  await f.tap('responseBack')
+  assert.doesNotMatch(JSON.stringify(await f.view()), /a{100}/)
+  await f.tap('create')
+  assert.match(JSON.stringify(await f.view()), /夜空/)
+  assert.equal(f.requests.length, 1)
+})
+
 test('万相等待中断后从历史续查，整个流程只发一次付费请求', async (t) => {
   let polls = 0
   const f = await fixture(t, {
@@ -496,6 +561,12 @@ test('万相等待中断后从历史续查，整个流程只发一次付费请�
   await f.tap('detail')
   await f.tap('resume')
   await f.ready('reference')
+  await f.tap('response')
+  assert.match(responseBody(await f.view()), /SUCCEEDED/)
+  await f.tap('response')
+  assert.match(responseBody(await f.view()), /wan-42/)
+  await f.tap('response')
+  assert.match(responseBody(await f.view()), /SUCCEEDED/)
   assert.deepEqual(f.requests.map((r) => r.options.method), ['POST', 'GET', 'GET'])
   const [job] = (await f.service.gallery.page()).items
   assert.equal(job.task, undefined)
@@ -525,6 +596,7 @@ test('离开面板不影响后台请求，失败会留下历史，旧确认按�
   await f.until((v) => JSON.stringify(v).includes('失败'))
   await f.tap('detail')
   assert.match(JSON.stringify(await f.view()), /不要重复提交/)
+  assert.match(JSON.stringify(await f.view()), /没有保存原始响应/)
   assert.equal(f.requests.length, 1)
 })
 

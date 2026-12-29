@@ -34,15 +34,16 @@ export function nativeView(view, screen) {
           children: [sequence, ...fields].filter(Boolean) },
       ].filter(Boolean) })
   } else {
-    const tiles = screen === 'history' && body.some((n) => n.type === 'gallery')
+    const tiles = screen === 'history' && body.find((n) => n.type === 'gallery')
     for (const node of body) {
-      if (tiles && node.type === 'list') children.push({ type: 'collapsible', label: '全部记录', children: [node] })
+      if (tiles && node.type === 'list' && tiles.items.length === node.items.length)
+        children.push({ type: 'collapsible', label: '全部记录', children: [node] })
       else if (screen === 'detail' && node.items?.[0]?.action?.id === 'reference')
         children.push({ type: 'collapsible', label: '图片操作 · 下载或编辑', children: [node] })
       else children.push(node)
     }
     // 分段控件不会重复触发已选项。子页面另给同一分区保留明确的返回动作。
-    if (screen !== area && screen !== 'review' && screen !== 'running')
+    if (screen !== area && !['review', 'running', 'response'].includes(screen))
       children.push({ type: 'actions', items: [{ label: '返回' + active.label, action: active.action }] })
   }
   return { ...view, children }

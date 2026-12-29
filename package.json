@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-gen",
-  "version": "1.5.0-beta.3",
+  "version": "1.5.0-beta.4",
   "private": true,
   "description": "图片创作 · 在 DeepSeek Harness 和 DSH Go 中使用 Grok Imagine、GPT Image、MiniMax、Seedream、万相、Gemini、Venice 及兼容服务。",
   "type": "module",

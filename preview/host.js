@@ -25,12 +25,14 @@ export function createHost(reload) {
     }
   })
   const config = { profiles, defaultId: 'grok' }
+  const sample = JSON.stringify({ data: [{ url: 'https://img.example/preview.png' }], usage: { images: 1 } }, null, 2)
+  const responses = [{ stage: 'submit', type: 'application/json', status: 200, bytes: sample.length }]
   const images = new Map()
   const gallery = scenes.map(([prompt], i) => {
     const p = profiles[i]
     images.set('sample' + i, landscape(i))
     return {
-      id: 'history' + i, opts: { prompt, n: 1 }, model: p.models[0], profile: p.id, connection: p.name,
+      id: 'history' + i, opts: { prompt, n: 1 }, model: p.models[0], profile: p.id, connection: p.name, responses,
       time: new Date(2026, 11, 29, 14, 46 - i * 17).getTime(), images: [{ id: 'sample' + i, name: 'sample.jpg', size: '840×640' }],
     }
   })
@@ -68,6 +70,9 @@ export function createHost(reload) {
     models: async ({ draft: { kind } }) => kind === 'venice'
       ? { models: Object.keys(mockVenice), specs: mockVenice } : providers[kind].models,
     gallery: {
+      responses: {
+        readPage: async (job) => ({ info: { ...responses[0], time: job.time }, index: 0, pages: 1, code: sample }),
+      },
       page: async (cursor, size) => {
         const offset = Number(cursor ?? 0)
         return { items: gallery.slice(offset, offset + size), next: gallery.length > offset + size ? String(offset + size) : null }
@@ -80,7 +85,7 @@ export function createHost(reload) {
       signal.throwIfAborted()
       const p = profiles.find((p) => p.id === profile)
       const job = {
-        id: 'result' + ++counter, opts, model, profile, connection: p.name, time: Date.now(),
+        id: 'result' + ++counter, opts, model, profile, connection: p.name, time: Date.now(), responses,
         refCount: refs.length, masked: Boolean(mask), notice: '本地模拟结果，展示示例图片。',
         images: Array.from({ length: opts.n }, (_, i) => {
           const id = 'sample' + ((counter + i) % scenes.length)

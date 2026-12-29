@@ -12,7 +12,7 @@ export function analyze(view) {
   const form = body.find((n) => n.type === 'form')
   const has = (id) => body.some((n) => n.items?.some?.((item) => actionIs(item, id)))
   const isAdding = body.some((n) => n.type === 'text' && n.text?.startsWith('添加 · '))
-  const scene = area === 'history' ? (has('reference') ? 'detail' : 'history') : area === 'connections'
+  const scene = has('responseBack') ? 'response' : area === 'history' ? (has('reuse') ? 'detail' : 'history') : area === 'connections'
     ? isAdding ? 'add' : 'connections' : has('submit') ? 'review' : has('clearRefs') ? 'ref' : 'create'
   const isCreator = form?.submit?.id === 'review'
   const source = isCreator ? body.find((n) => n.type === 'list' && actionIs(n.items[0], 'profiles')) : null
@@ -88,12 +88,12 @@ export function compactView(view, values) {
       { ...form, submitLabel: '核对生成参数', children: controls }]
   } else if (scene === 'detail') {
     content = compactDetail(body)
-  } else if (area === 'connections') {
+  } else if (area === 'connections' || scene === 'response') {
     content = body.map((n) => n.type === 'actions' && n.items.length === 2
       ? { ...n, bar: 'text-tools' } : n)
   } else if (scene === 'history') {
     const tiles = body.find((n) => n.type === 'gallery')
-    if (tiles) content = body.map((n) => n.type === 'list'
+    if (tiles) content = body.map((n) => n.type === 'list' && tiles.items.length === n.items.length
       ? { type: 'collapsible', label: '全部记录', children: [n] } : n)
   }
   return { ...view, scene, children: [tabs, ...content] }

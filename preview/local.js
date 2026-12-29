@@ -22,3 +22,7 @@ export function exportOriginal(id, image) {
   // 由外层拦截宿主操作，避免在用户的下载目录中生成文件。
   window.dispatchEvent(new CustomEvent('preview-download', { detail: { id, image } }))
 }
+
+export function exportResponse() {
+  // 离线预览只模拟保存动作。
+}

@@ -4,7 +4,7 @@ import { dataURL, inspect } from '../lib/images.js'
 import { connectionDraft, connectionKey, INBOX, makeBinder, readConnection } from './config.js'
 import { normalizeBase } from '../lib/profiles.js'
 import { capability, generation, values } from './fields.js'
-import { exportOriginal, thumbnailQueue } from './media.js'
+import { exportOriginal, exportResponse, thumbnailQueue } from './media.js'
 import { short, studioView } from './view.js'
 import { canvasFrame, registerCanvas } from './canvas.js'
 import { nativeView } from './native.js'
@@ -62,6 +62,8 @@ function goTo(s, screen) {
   s.fields = {}
   s.pictures = {}
   s.canvasView = null
+  s.response = null
+  s.failedId = null
   s.pick = null
   if (!['edit', 'catalog', 'running'].includes(screen)) clearKey(s)
   if (screen !== 'review') s.plan = null
@@ -246,6 +248,7 @@ export function installStudio(ctx, service, layout = nativeView) {
       (e) => finish(() => {
         goTo(s, back)
         s.warning = publicError(e)
+        if (back === 'create') s.failedId = e?.recordId
       }),
     ).catch(() => {})
     return refresh()
@@ -395,6 +398,35 @@ export function installStudio(ctx, service, layout = nativeView) {
           () => service.generate(input, { revision, mobile: true, signal }), (job) => showJob(s, job), 'create')
       }
       case 'detail': showJob(s, { id: args.id }); return refresh()
+      case 'response': {
+        // 只接受当前页面由引擎登记的记录和阶段，正文不经客户端参数回传。
+        const job = await service.gallery.get(args.id)
+        const stage = args.stage ?? job.responses?.at(-1)?.stage
+        const info = job.responses?.find((r) => r.stage === stage)
+        check(info, '这条记录没有可用的原始响应。')
+        const index = args.time === info.time ? args.index : 0
+        let page
+        try {
+          page = await service.gallery.responses.readPage(job, stage, index)
+        } catch (e) {
+          page = { info, error: publicError(e) }
+        }
+        if (s.screen === 'create') s.index = 0
+        s.detailId = job.id
+        s.job = job
+        goTo(s, 'response')
+        s.response = page
+        return refresh()
+      }
+      case 'responseBack': return to('detail')
+      case 'copyResponse': return { copy: s.response.code }
+      case 'downloadResponse': {
+        const { stage, time } = s.response.info
+        const job = await service.gallery.get(s.detailId)
+        check(job.responses?.some((r) => r.stage === stage && r.time === time), '响应已变化，请重新打开。')
+        await exportResponse(service.gallery.responses, job, stage)
+        return toast('完整响应已保存到 Download/DSH-Image-Gen')
+      }
       case 'image': {
         const n = s.job.images.filter((i) => i.id).length
         s.index = (s.index + args.step + n) % n

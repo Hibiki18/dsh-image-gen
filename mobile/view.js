@@ -238,12 +238,17 @@ function history(s, service, pic) {
 
 function detail(s, caps, service, pic) {
   const job = s.job
+  const latest = job.responses?.at(-1)
   const busy = service.isRunning(job.id)
   const images = job.images.filter((i) => i.id)
   const image = images[s.index]
   return [
     heading(short(job.model, 120)),
     text(job.connection + ' · ' + date(job.time) + ' · ' + status(job, service), true),
+    latest && list([{ title: '原始响应', trailing: 'HTTP ' + latest.status, icon: 'file',
+      action: change(s, 'response', { id: job.id }) }]),
+    job.responseWarning && note(job.responseWarning, 'warn'),
+    !latest && !job.responseWarning && !busy && text('这条记录没有保存原始响应。', true),
     image && { type: 'image', src: pic(image.id, true), alt: '作品预览', caption: { $: 'data.preview' } },
     image && text('第 ' + (s.index + 1) + ' / ' + images.length + ' 张' + (image.size ? ' · ' + image.size : ''), true),
     images.length > 1 && actions(
@@ -258,14 +263,43 @@ function detail(s, caps, service, pic) {
     !busy && job.task && actions(button(s, '继续查询（不重新生成）', 'refresh', 'resume')),
     text(job.opts.prompt),
     actions(button(s, '复用参数', 'edit', 'reuse'), button(s, '复制提示词', 'copy', 'copy')),
-    ...((job.responses ?? []).length ? [info(job.responses.map((r) => [r.stage === 'query' ? '查询' : '提交', 'HTTP ' + r.status]))] : []),
-    text('缩略图仅供预览。下载目录不可用时，可在网页版历史中下载原图及查看完整响应。', true),
+    text('缩略图仅供预览。下载目录不可用时，可在网页版历史中下载。', true),
     actions(button(s, '打开网页版', 'globe', 'web')),
   ]
 }
 
+function response(s) {
+  const { info, code, index, pages, error } = s.response
+  const id = s.job.id
+  const name = (stage) => stage === 'query' ? '最近查询' : '提交响应'
+  const other = s.job.responses.find((r) => r.stage !== info.stage)
+  const page = (label, target, icon) => button(s, label, icon, 'response',
+    { id, stage: info.stage, time: info.time, index: target })
+  const header = [
+    heading(name(info.stage) + ' · HTTP ' + info.status),
+    text(info.type + ' · ' + info.bytes + ' B · ' + date(info.time) +
+      (info.binary ? ' · Base64 预览' : '') + (info.redacted ? ' · 已脱敏' : ''), true),
+    actions(button(s, '返回详情', 'history', 'responseBack'),
+      other && button(s, name(other.stage), 'file', 'response', { id, stage: other.stage })),
+  ]
+  if (error) return [...header, note(error, 'warn')]
+  if (!info.bytes) return [...header, text('服务商返回了空正文。', true)]
+  return [
+    ...header,
+    text('正文可能含图片、提示词或临时链接，请谨慎分享。', true),
+    actions(/[\t\n\r\x20-\x7e\u0080-\uffff]/.test(code) && button(s, pages > 1 ? '复制本页' : '复制原文', 'copy', 'copyResponse'),
+      button(s, '保存完整响应', 'download', 'downloadResponse')),
+    pages > 1 && text('第 ' + (index + 1) + ' / ' + pages + ' 页', true),
+    pages > 1 && actions(index > 0 && page('上一页', index - 1, 'history'),
+      index + 1 < pages && page('下一页', index + 1, 'list'),
+      pages > 2 && index === 0 && page('末页', pages - 1, 'list'),
+      pages > 2 && index === pages - 1 && page('首页', 0, 'history')),
+    { type: 'codeBlock', code },
+  ]
+}
+
 export function studioView(s, config, caps, service, pic) {
-  const area = ['history', 'detail'].includes(s.screen) ? 'history' :
+  const area = ['history', 'detail', 'response'].includes(s.screen) ? 'history' :
     ['connections', 'new', 'manage', 'edit', 'remove', 'catalog'].includes(s.screen) ? 'connections' : 'create'
   const nav = actions(...[['create', '创作', 'palette'], ['history', '历史', 'gallery'], ['connections', '连接', 'link']]
     .map(([id, label, icon]) => button(s, label, id === area ? 'check' : icon, id)))
@@ -283,6 +317,7 @@ export function studioView(s, config, caps, service, pic) {
     case 'models': case 'catalog': body = models(s); break
     case 'history': body = history(s, service, pic); break
     case 'detail': body = detail(s, caps, service, pic); break
+    case 'response': body = response(s); break
     case 'remove': body = [
       note('删除连接「' + s.draft.name + '」及其密钥？历史原图会保留。', 'warn'),
       actions(button(s, '取消', 'clear', 'connections'), button(s, '确认删除', 'delete', 'remove')),
@@ -293,6 +328,8 @@ export function studioView(s, config, caps, service, pic) {
   return {
     v: 2, type: 'stack', accent: 'app', style: { gap: 'M' },
     children: [nav, s.running && s.screen !== 'running' && note(s.running),
-      s.warning && note(s.warning, 'warn'), ...body].filter(Boolean),
+      s.warning && note(s.warning, 'warn'),
+      s.failedId && actions(button(s, '查看原始响应', 'file', 'response', { id: s.failedId })),
+      ...body].filter(Boolean),
   }
 }

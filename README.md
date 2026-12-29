@@ -26,7 +26,7 @@
 
 ## 安装
 
-**Android 用户**可下载 [DSH Go 测试包 v1.5.0-beta.3](https://github.com/Hibiki18/dsh-image-gen/releases/download/v1.5.0-beta.3/dsh-image-gen-1.5.0-beta.3.tgz)。在本机引擎的「设置 → 插件 → 已安装 → 从本地导入」中直接选择 `.tgz`，无需解压。重启引擎后，点聊天输入框上方的「生图」打开原生精简页，无需启动 WebView。可选的紧凑画布在「全部功能 → 图片创作（画布）」。升级和密钥输入说明见 [DSH Go 使用说明](docs/DSH-Go.md)。
+**Android 用户**可下载 [DSH Go 测试包 v1.5.0-beta.4](https://github.com/Hibiki18/dsh-image-gen/releases/download/v1.5.0-beta.4/dsh-image-gen-1.5.0-beta.4.tgz)。在本机引擎的「设置 → 插件 → 已安装 → 从本地导入」中直接选择 `.tgz`，无需解压。重启引擎后，点聊天输入框上方的「生图」打开原生精简页，无需启动 WebView。可选的紧凑画布在「全部功能 → 图片创作（画布）」。升级和密钥输入说明见 [DSH Go 使用说明](docs/DSH-Go.md)。
 
 ### 桌面和本机 Web
 
@@ -175,6 +175,8 @@ $folder = (Get-Location).Path.Replace('\', '/')
 侧栏与会话共用图片目录。每个任务在提交时确定保存位置，切换目录不会搬移旧图。历史记录仍从原位置读取图片，请避免手动移动或重命名文件。
 
 ## 查看原始响应
+
+DSH Go 从 **beta.4** 起支持在「生图 → 历史 → 选择记录 → 原始响应」中查看正文。手机端可复制当前页或保存完整响应，详见 [DSH Go 使用说明](docs/DSH-Go.md)。
 
 从 **v1.1.0** 起，可以在生成结果、会话图片卡片和「历史」中点击 **原始响应**。如果已经收到链接但图片下载失败，先打开失败记录，尝试 **复制链接**，避免重复提交。
 

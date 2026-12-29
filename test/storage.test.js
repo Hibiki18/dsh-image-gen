@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { galleryAt } from '../lib/gallery.js'
 import { decode } from '../lib/images.js'
 import { uid } from '../lib/common.js'
+import { prepareResponse } from '../lib/responses.js'
 import { viewOf, pageOf, pageLength } from '../ui/response-text.js'
 
 const tiny = decode(
@@ -15,6 +16,31 @@ async function folder(t) {
   t.after(() => rm(root, { recursive: true, force: true, maxRetries: 4 }))
   return root
 }
+
+test('响应按页读取，边界多字节字符不产生空白末页，二进制按整组三字节编码，导出仍保留原字节', async (t) => {
+  const root = await folder(t)
+  const { responses } = galleryAt(root)
+  const job = { id: Date.now() + '-' + uid() }
+  const save = (bytes, type) => responses.save(job, prepareResponse({ bytes, type, status: 200, stage: 'submit' }))
+  for (const value of ['', 'x'.repeat(3071) + '🌈', 'x'.repeat(3070) + '月']) {
+    await save(Buffer.from(value), 'text/plain')
+    const { code, pages } = await responses.readPage(job, 'submit')
+    assert.equal(pages, 1)
+    assert.equal(code, value)
+  }
+  const original = await readFile(join(import.meta.dirname, '../docs/narrow.png'))
+  await save(original, 'image/png')
+  const first = await responses.readPage(job, 'submit')
+  assert.ok(first.pages > 1 && first.info.binary)
+  let encoded = first.code
+  for (let i = 1; i < first.pages; i++) encoded += (await responses.readPage(job, 'submit', i)).code
+  assert.equal(encoded, original.toString('base64'))
+  await responses.exportFile(job, 'submit', root)
+  assert.deepEqual(await readFile(join(root, job.id + '-submit.png')), original)
+  await assert.rejects(responses.readPage(job, 'query'), /没有可用/)
+  await assert.rejects(responses.readPage(job, 'submit', first.pages), /页码无效/)
+  await assert.rejects(responses.readPage({ ...job, id: '../x' }, 'submit'), /编号/)
+})
 
 test('自选文件夹能新建、持久化和恢复默认，旧图片与不同目录下的同名文件互不影响', async (t) => {
   const root = await folder(t)
