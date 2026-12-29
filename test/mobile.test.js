@@ -99,7 +99,11 @@ async function fixture(t, { send, profile = defaults, caps = features } = {}) {
     assert.ok(target, id + ' not found: ' + JSON.stringify(v).slice(0, 520))
     return target
   }
-  const tap = async (id, index = 0) => invoke(await action(id, index))
+  const tap = async (id, index = 0) => {
+    if (['create', 'history', 'connections'].includes(id))
+      return invoke(await action('navigate'), { bind: 'data.tabs.area', value: id })
+    return invoke(await action(id, index))
+  }
   const submit = async (id, override, apiKey) => {
     const act = await action(id)
     const values = valueMap({ ...data.form, ...override })
@@ -129,6 +133,28 @@ async function fixture(t, { send, profile = defaults, caps = features } = {}) {
   }
   return { root, service, requests, records, services, view, tap, action, submit, invoke, ready, until, pick, attached, host }
 }
+
+test('默认入口无需启用画布即可切换原生分区、操作参考图和改张数', async (t) => {
+  const f = await fixture(t, { caps: ['files'] })
+  const [nav, source, form] = (await f.view()).children
+  assert.equal(nav.type, 'segmented')
+  assert.deepEqual(nav.options.map((x) => x.value), ['create', 'history', 'connections'])
+  assert.equal(source.items[0].action.id, 'models')
+  assert.equal(form.children[0].bind, 'data.form.prompt')
+  assert.equal(form.children[1].type, 'collapsible')
+  const count = nodes(form).find((x) => x.bind === 'data.form.n')
+  const [result] = await f.invoke(count.onChange, { bind: count.bind, value: 2 })
+  assert.equal((result.data ?? result.patch).tabs.parameters, '生成参数 · 2 张')
+  await f.tap('history')
+  await f.invoke(nav.onChange, { bind: nav.bind, value: 'connections' })
+  assert.match(JSON.stringify(await f.view()), /还没有作品/)
+  await f.tap('connections')
+  await f.action('manage')
+  await f.tap('create')
+  await f.pick()
+  assert.match(JSON.stringify(await f.view()), /管理参考图/)
+  assert.equal(f.requests.length, 0)
+})
 
 test('添加页填写 Key 后即可读取 Grok 模型，选好才保存，面板和连接文件不回显密钥', async (t) => {
   const f = await fixture(t, { profile: null, send: () => Response.json({ models: ['available-image'] }) })
@@ -236,6 +262,7 @@ test('全部协议的模型相关参数均可渲染，默认值交给共用校�
       'venice-edit': { type: 'inpaint', constraints: { maxInputImages: 2 } },
     }
     const state = await f.service.connections.update({ ...defaults, name: kind, kind, base: preset.base || base, models, specs })
+    await f.tap('models')
     await f.tap('profiles')
     if (state.profiles.length > 8) await f.tap('page')
     await f.tap('select', (state.profiles.length - 1) % 8)

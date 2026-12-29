@@ -18,7 +18,7 @@ export function button(label, symbol, run, cls = '') {
 export const pressed = (node, selected) => node.setAttribute('aria-pressed', String(selected))
 const display = (opt) => typeof opt === 'object' ? opt.label : opt
 const rawValue = (opt) => typeof opt === 'object' ? opt.value : opt
-export const keyFor = (n) => n.bind.slice('data.form.'.length)
+export const keyFor = (n) => n.bind === 'data.tabs.area' ? 'navigation' : n.bind.slice('data.form.'.length)
 export const keyInput = (node) => node.bind?.startsWith('data.form.apiKey_')
 function fit(width, count, maximum, min, gap) {
   return Math.max(1, Math.min(count, maximum, Math.floor((width + gap) / (min + gap))))
@@ -56,7 +56,7 @@ export function drawPanel(root, view, ui) {
     const layout = compactField(node, width, textScale)
     if (layout.type && layout.type !== node.type) node = { ...node, type: layout.type }
     const key = keyFor(node)
-    const current = values[key]
+    const current = node.bind === 'data.tabs.area' ? data.tabs.area : values[key]
     const box = el('div', 'field')
     if (node.compact) box.classList.add('dense-field')
     if (layout.inline) box.classList.add('inline-field')
@@ -232,12 +232,13 @@ export function drawPanel(root, view, ui) {
       case 'collapsible': {
         const details = el('details', 'fold')
         const summary = el('summary')
-        const id = node.label.split(' · ')[0]
+        const title = resolve(node.label)
+        const id = title.split(' · ')[0]
         if (node.paired) {
           summary.title = node.label
           summary.setAttribute('aria-label', node.label)
           summary.append(icon('image'), el('span', '', '参考图'), icon('down'))
-        } else summary.append(el('span', '', node.label), icon('down'))
+        } else summary.append(el('span', '', title), icon('down'))
         details.open = fold.get(id) ?? !!node.expanded
         details.ontoggle = () => {
           if (!details.isConnected) return
@@ -257,7 +258,7 @@ export function drawPanel(root, view, ui) {
           const src = resolve(item.src)
           const b = button('', null, () => item.action ? click(item) : inspect(img.getAttribute('src'), root), 'tile')
           const img = el('img')
-          if (item.src?.$) img.dataset.picture = item.src.$.split('.').at(-1)
+          if (item.src?.$) img.dataset.picture = item.src.$.split('.').pop()
           if (src) img.src = src
           img.alt = item.alt || '预览图'
           b.append(img)
@@ -271,7 +272,9 @@ export function drawPanel(root, view, ui) {
       default: return el('div', 'callout warn', '预览器尚未适配此组件 · ' + node.type)
     }
   }
-  root.replaceChildren(render(view))
+  const content = render(view)
+  root.textContent = ''
+  root.append(content)
   root.querySelectorAll('textarea').forEach(stretch)
 }
 

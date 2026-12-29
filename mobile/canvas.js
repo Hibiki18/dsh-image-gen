@@ -11,7 +11,7 @@ export function canvasFrame(view, screen, stamp, data) {
   }))
   const frame = { view: tree, stamp, screen, form: data.form, preview: data.preview, pictures: {} }
   let bytes = size(frame)
-  if (bytes > maxBytes) return { error: '该页数据过大，请使用兼容面板。' }
+  if (bytes > maxBytes) return { error: '该页数据过大，请改用原生面板。' }
   // 大批量参考图可能放不下所有缩略图，优先保留字段、按钮和原图操作。
   for (const [id, src] of Object.entries(data.pictures)) {
     const cost = size({ [id]: src })

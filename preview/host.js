@@ -93,11 +93,13 @@ export function createHost(reload) {
   }
 
   // 使用实际的视图、字段处理和按钮事件。所有服务在内存中生效，关闭页面即丢弃。
-  const dispose = installStudio({ dshGo: bridge, credentials: { resolve: async () => undefined } }, service)
+  let screen
+  const dispose = installStudio({ dshGo: bridge, credentials: { resolve: async () => undefined } }, service,
+    (tree, page) => { screen = page; return tree })
   const stop = registration.data(scope, (snapshot) => { data = snapshot })
   const read = async () => {
     current = await registration.view(scope, caps)
-    return { view: current, data }
+    return { view: current, data, screen }
   }
   const send = (a, value = {}) => handler(scope, { action: a.id, value: { ...a.args, ...value } })
   const find = (id, index = 0) => walk(current).filter((node) => node.id === id && node.args)[index]

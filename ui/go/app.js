@@ -2,7 +2,7 @@ import { compactView, parameterLabel } from './layout.js'
 import { drawPanel, updateFields, keyInput, keyFor, stretch, el, button, pressed } from './render.js'
 import { icon } from './icons.js'
 
-const api = window.dshCanvas
+let api
 const root = document.querySelector('#studio')
 const retry = document.querySelector('#retry')
 const overlay = document.querySelector('.overlay')
@@ -10,7 +10,7 @@ const message = document.querySelector('#message')
 const fold = new Map()
 const size = (value) => new TextEncoder().encode(JSON.stringify(value)).length
 const keySelector = '[data-key^="apiKey_"] input'
-const fields = (node) => node.bind ? [node] : (node.children ?? []).flatMap(fields)
+const fields = (node) => node.bind ? [node] : (node.children ?? []).reduce((a, n) => a.concat(fields(n)), [])
 let frame, values = {}, textScale = 1, timer, inFlight, width
 const dirty = new Set()
 
@@ -23,7 +23,7 @@ function notice(text) {
 
 function close() {
   overlay.hidden = true
-  overlay.replaceChildren()
+  overlay.textContent = ''
 }
 
 function sheet(title) {
@@ -33,7 +33,7 @@ function sheet(title) {
   cancel.setAttribute('aria-label', '关闭')
   top.append(el('b', '', title), cancel)
   box.append(top)
-  overlay.replaceChildren(box)
+  overlay.append(box)
   overlay.hidden = false
   return box
 }
@@ -127,7 +127,8 @@ function send(action) {
   const payload = { ...action.args }
   // 切换模型、开相册等操作只捎带已编辑的普通字段。密钥没有 onChange，不能进入 dirty。
   if (dirty.size && ['create', 'edit'].includes(frame.screen)) {
-    payload.draft = Object.fromEntries([...dirty].map((key) => ['data.form.' + key, values[key]]))
+    payload.draft = {}
+    for (const key of dirty) payload.draft['data.form.' + key] = values[key]
   }
   return invoke(action.id, payload)
 }
@@ -151,7 +152,8 @@ function paint(reset) {
 function receive(data) {
   if (data?.error) {
     retry.hidden = false
-    root.replaceChildren(el('p', 'callout warn', data.error))
+    root.textContent = ''
+    root.append(el('p', 'callout warn', data.error))
     frame = null
     return
   }
@@ -177,7 +179,7 @@ function receive(data) {
   }
   frame = data
   const draft = { ...data.form }
-  for (const k of dirty) if (Object.hasOwn(draft, k)) draft[k] = values[k]
+  for (const k of dirty) if (Object.prototype.hasOwnProperty.call(draft, k)) draft[k] = values[k]
   values = draft
   paint(reset)
 }
@@ -195,21 +197,21 @@ function theme(t) {
 
 overlay.addEventListener('click', (e) => { if (e.target === overlay) close() })
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close() })
-document.querySelector('#classic').onclick = () => invoke('classic', {})
-retry.onclick = () => invoke('reconnect', {})
 window.addEventListener('resize', () => {
   if (width !== root.clientWidth) paint(false)
   else root.querySelectorAll('textarea').forEach(stretch)
 })
-if (api) {
+window.startImageStudio((bridge, initialTheme, initialData) => {
+  api = bridge
+  retry.onclick = () => invoke('reconnect', {})
+  theme(initialTheme)
+  receive(initialData)
   api.onTheme(theme)
-  api.onInit((p) => { theme(p.theme); receive(p.data) })
   api.onPatch((p) => receive(p.data))
-  api.ready()
   setTimeout(() => {
     if (!frame) {
       retry.hidden = false
-      root.replaceChildren(el('p', 'muted', '正在等待主机数据，请刷新或打开兼容面板。'))
+      root.textContent = '正在等待主机数据，请刷新或改用原生面板。'
     }
   }, 4500)
-} else root.textContent = '请从 DSH Go 中打开图片创作。'
+})

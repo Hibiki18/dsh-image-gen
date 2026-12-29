@@ -10,15 +10,25 @@
     add: "添加连接"
   };
   var pages = Object.entries(pageNames);
-  var actionIs = (row, id) => row?.action?.id === id;
+  var actionIs = (row, id) => {
+    var _a;
+    return ((_a = row == null ? void 0 : row.action) == null ? void 0 : _a.id) === id;
+  };
   function analyze(view) {
+    var _a, _b;
     const [nav, ...body] = view.children;
-    const area = nav.items.find((item) => item.icon === "check")?.action.id;
+    const area = (_a = nav.items.find((item) => item.icon === "check")) == null ? void 0 : _a.action.id;
     const form2 = body.find((n) => n.type === "form");
-    const has = (id) => body.some((n) => n.items?.some?.((item) => actionIs(item, id)));
-    const isAdding = body.some((n) => n.type === "text" && n.text?.startsWith("添加 · "));
+    const has = (id) => body.some((n) => {
+      var _a2, _b2;
+      return (_b2 = (_a2 = n.items) == null ? void 0 : _a2.some) == null ? void 0 : _b2.call(_a2, (item) => actionIs(item, id));
+    });
+    const isAdding = body.some((n) => {
+      var _a2;
+      return n.type === "text" && ((_a2 = n.text) == null ? void 0 : _a2.startsWith("添加 · "));
+    });
     const scene = area === "history" ? has("reference") ? "detail" : "history" : area === "connections" ? isAdding ? "add" : "connections" : has("submit") ? "review" : has("clearRefs") ? "ref" : "create";
-    const isCreator = form2?.submit?.id === "review";
+    const isCreator = ((_b = form2 == null ? void 0 : form2.submit) == null ? void 0 : _b.id) === "review";
     const source = isCreator ? body.find((n) => n.type === "list" && actionIs(n.items[0], "profiles")) : null;
     return { nav, body, scene, form: form2, source, area, isCreator };
   }
@@ -26,11 +36,12 @@
   var label = (item) => typeof item === "object" ? item.label : item;
   var modelName = (name) => name.replace(/^grok-imagine-image/i, "Grok Imagine").replace(/^Grok Imagine-/, "Grok Imagine ");
   function parameterLabel(fields2, values2) {
-    const selected = fields2.flatMap((f) => {
-      const chosen = values2?.[f.bind?.split(".").at(-1)] ?? f.value;
-      const option = f.options?.find((item) => value(item) === chosen);
-      return option && chosen !== "_default" ? [label(option)] : [];
-    });
+    const selected = fields2.map((f) => {
+      var _a, _b, _c;
+      const chosen = (_b = values2 == null ? void 0 : values2[(_a = f.bind) == null ? void 0 : _a.split(".").pop()]) != null ? _b : f.value;
+      const option = (_c = f.options) == null ? void 0 : _c.find((item) => value(item) === chosen);
+      return option && chosen !== "_default" ? label(option) : null;
+    }).filter(Boolean);
     return "参数 · " + (selected.slice(0, 2).join(" / ") || "默认设置");
   }
   function compactDetail(body) {
@@ -38,23 +49,23 @@
     const info = body[imageAt + 1];
     const web = body.find((n) => n.type === "actions" && actionIs(n.items[0], "web"));
     const hint = web && body[body.indexOf(web) - 1];
-    const merge = imageAt >= 0 && info?.type === "text" && web?.items.length === 1 && hint?.tone === "muted" && hint.text.includes("网页版");
-    return body.flatMap((n, i) => {
+    const merge = imageAt >= 0 && (info == null ? void 0 : info.type) === "text" && (web == null ? void 0 : web.items.length) === 1 && (hint == null ? void 0 : hint.tone) === "muted" && hint.text.includes("网页版");
+    return body.map((n, i) => {
       if (merge) {
-        if (i === imageAt) return [{ ...n, caption: void 0 }];
-        if (n === info) return [{
+        if (i === imageAt) return { ...n, caption: void 0 };
+        if (n === info) return {
           type: "imageInfo",
           caption: body[imageAt].caption,
           text: info.text,
           item: web.items[0],
           hint: hint.text
-        }];
-        if (n === hint || n === web) return [];
+        };
+        if (n === hint || n === web) return null;
       }
       if (n.type === "actions" && n.items.length > 1)
-        return [{ ...n, bar: actionIs(n.items[0], "reference") ? "image-tools" : "text-tools" }];
-      return [n];
-    });
+        return { ...n, bar: actionIs(n.items[0], "reference") ? "image-tools" : "text-tools" };
+      return n;
+    }).filter(Boolean);
   }
   function compactView(view, values2) {
     const { nav, area, scene, isCreator, source, body, form: form2 } = analyze(view);
@@ -69,11 +80,14 @@
         action: model.action
       }] };
       const middle = body.slice(body.indexOf(source) + 1, body.indexOf(form2));
-      const pick2 = middle.filter((n) => !actionIs(n.items?.[0], "sequence"));
+      const pick2 = middle.filter((n) => {
+        var _a;
+        return !actionIs((_a = n.items) == null ? void 0 : _a[0], "sequence");
+      });
       const more = middle.filter((n) => !pick2.includes(n));
       const prompt = form2.children.find((n) => n.bind === "data.form.prompt");
       const count = form2.children.find((n) => n.bind === "data.form.n");
-      const others = form2.children.filter((n) => n !== prompt && n !== count).flatMap((n) => n.type === "collapsible" ? n.children : n);
+      const others = form2.children.filter((n) => n !== prompt && n !== count).reduce((all, n) => all.concat(n.type === "collapsible" ? n.children : n), []);
       const refs = pick2.find((n) => n.type === "gallery");
       const refLabel = refs ? "参考图 · " + refs.items.length + " 张" : "参考图 · 相册或历史";
       const config = {
@@ -145,9 +159,10 @@
   };
   var alternate = { "generate-image": "image", clear: "close", delete: "close", refresh: "reset", save: "check", settings: "sliders", list: "right" };
   function icon(name) {
+    var _a, _b;
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", paths[name] ?? paths[alternate[name]] ?? paths.image);
+    path.setAttribute("d", (_b = (_a = paths[name]) != null ? _a : paths[alternate[name]]) != null ? _b : paths.image);
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("aria-hidden", "true");
     svg.append(path);
@@ -172,8 +187,11 @@
   var pressed = (node, selected) => node.setAttribute("aria-pressed", String(selected));
   var display = (opt) => typeof opt === "object" ? opt.label : opt;
   var rawValue = (opt) => typeof opt === "object" ? opt.value : opt;
-  var keyFor = (n) => n.bind.slice("data.form.".length);
-  var keyInput = (node) => node.bind?.startsWith("data.form.apiKey_");
+  var keyFor = (n) => n.bind === "data.tabs.area" ? "navigation" : n.bind.slice("data.form.".length);
+  var keyInput = (node) => {
+    var _a;
+    return (_a = node.bind) == null ? void 0 : _a.startsWith("data.form.apiKey_");
+  };
   function fit(width2, count, maximum, min, gap) {
     return Math.max(1, Math.min(count, maximum, Math.floor((width2 + gap) / (min + gap))));
   }
@@ -202,12 +220,13 @@
   }
   function drawPanel(root2, view, ui) {
     const { data, send: send2, form: form2, values: values2, textScale: textScale2, edit: edit2, pick: pick2, fold: fold2, inspect: inspect2 } = ui;
-    const resolve = (v) => v?.$ ? v.$.split(".").slice(1).reduce((obj, k) => obj?.[k], data) : v;
+    const resolve = (v) => (v == null ? void 0 : v.$) ? v.$.split(".").slice(1).reduce((obj, k) => obj == null ? void 0 : obj[k], data) : v;
     const control = (node, width2) => {
+      var _a, _b, _c;
       const layout = compactField(node, width2, textScale2);
       if (layout.type && layout.type !== node.type) node = { ...node, type: layout.type };
       const key = keyFor(node);
-      const current = values2[key];
+      const current = node.bind === "data.tabs.area" ? data.tabs.area : values2[key];
       const box = el("div", "field");
       if (node.compact) box.classList.add("dense-field");
       if (layout.inline) box.classList.add("inline-field");
@@ -221,7 +240,7 @@
         const input = el(area ? "textarea" : "input", "box");
         input.id = title.htmlFor;
         if (area) {
-          input.rows = node.minLines ?? 1;
+          input.rows = (_a = node.minLines) != null ? _a : 1;
           input.dataset.lines = node.maxLines || 4;
         }
         if (node.type === "number") {
@@ -230,8 +249,8 @@
           input.max = node.max;
           input.step = "any";
         }
-        input.value = current ?? "";
-        input.placeholder = node.placeholder ?? "";
+        input.value = current != null ? current : "";
+        input.placeholder = (_b = node.placeholder) != null ? _b : "";
         if (keyInput(node)) {
           if (ui.id === "compact") {
             input.type = "password";
@@ -270,7 +289,7 @@
         box.append(toggle);
       } else if (node.type === "select") {
         const select = button(
-          display(node.options.find((opt) => rawValue(opt) === current)) ?? "选择",
+          (_c = display(node.options.find((opt) => rawValue(opt) === current))) != null ? _c : "选择",
           null,
           () => pick2(node, put, root2),
           "select box"
@@ -294,6 +313,7 @@
       return box;
     };
     function render(node, width2 = ui.width) {
+      var _a, _b, _c, _d, _e, _f;
       const children = (box, w = width2) => {
         for (const child of node.children) box.append(render(child, w));
         return box;
@@ -317,7 +337,7 @@
           return box;
         }
         case "text":
-          return el("p", node.tone ?? (node.style ? "heading" : ""), node.text);
+          return el("p", (_a = node.tone) != null ? _a : node.style ? "heading" : "", node.text);
         case "callout":
           return el("div", "callout " + node.tone, node.text);
         case "emptyState": {
@@ -352,7 +372,7 @@
             const space = width2 / node.items.length;
             const tight = node.bar && space < item.label.length * 13 * textScale2 + (node.bar === "image-tools" ? 8 : 38);
             const short = { reference: "作参考", attach: "附加", download: "下载", copy: "复制", reuse: "复用" };
-            const label2 = tight ? short[item.action.id] ?? item.label : item.label;
+            const label2 = tight ? (_b = short[item.action.id]) != null ? _b : item.label : item.label;
             const b = button(label2, item.icon, () => click(item), node.bar ? "tool" : "action");
             if (node.bar) {
               b.title = item.label;
@@ -388,13 +408,14 @@
         case "collapsible": {
           const details = el("details", "fold");
           const summary = el("summary");
-          const id = node.label.split(" · ")[0];
+          const title = resolve(node.label);
+          const id = title.split(" · ")[0];
           if (node.paired) {
             summary.title = node.label;
             summary.setAttribute("aria-label", node.label);
             summary.append(icon("image"), el("span", "", "参考图"), icon("down"));
-          } else summary.append(el("span", "", node.label), icon("down"));
-          details.open = fold2.get(id) ?? !!node.expanded;
+          } else summary.append(el("span", "", title), icon("down"));
+          details.open = (_c = fold2.get(id)) != null ? _c : !!node.expanded;
           details.ontoggle = () => {
             if (!details.isConnected) return;
             fold2.set(id, details.open);
@@ -408,12 +429,12 @@
         case "gallery": {
           const single = node.type === "image";
           const tiles = el("div", single ? "single" : "tiles");
-          tiles.style.setProperty("--cols", fit(width2, 4, node.columns ?? (width2 >= 320 ? 3 : 2), 72, 8));
-          for (const item of node.items ?? [node]) {
+          tiles.style.setProperty("--cols", fit(width2, 4, (_d = node.columns) != null ? _d : width2 >= 320 ? 3 : 2, 72, 8));
+          for (const item of (_e = node.items) != null ? _e : [node]) {
             const src = resolve(item.src);
             const b = button("", null, () => item.action ? click(item) : inspect2(img.getAttribute("src"), root2), "tile");
             const img = el("img");
-            if (item.src?.$) img.dataset.picture = item.src.$.split(".").at(-1);
+            if ((_f = item.src) == null ? void 0 : _f.$) img.dataset.picture = item.src.$.split(".").pop();
             if (src) img.src = src;
             img.alt = item.alt || "预览图";
             b.append(img);
@@ -433,7 +454,9 @@
           return el("div", "callout warn", "预览器尚未适配此组件 · " + node.type);
       }
     }
-    root2.replaceChildren(render(view));
+    const content = render(view);
+    root2.textContent = "";
+    root2.append(content);
     root2.querySelectorAll("textarea").forEach(stretch);
   }
   function updateFields(roots, node, value2) {
@@ -442,7 +465,7 @@
       if (!box) continue;
       const input = box.querySelector("input,textarea");
       if (input) {
-        if (document.activeElement !== input) input.value = value2 ?? "";
+        if (document.activeElement !== input) input.value = value2 != null ? value2 : "";
         if (input.tagName === "TEXTAREA") stretch(input);
         const counter = box.querySelector(".counter");
         if (counter) counter.textContent = [...input.value].length + "/" + node.maxLength;
@@ -462,7 +485,7 @@
   }
 
   // ui/go/app.js
-  var api = window.dshCanvas;
+  var api;
   var root = document.querySelector("#studio");
   var retry = document.querySelector("#retry");
   var overlay = document.querySelector(".overlay");
@@ -470,7 +493,10 @@
   var fold = /* @__PURE__ */ new Map();
   var size = (value2) => new TextEncoder().encode(JSON.stringify(value2)).length;
   var keySelector = '[data-key^="apiKey_"] input';
-  var fields = (node) => node.bind ? [node] : (node.children ?? []).flatMap(fields);
+  var fields = (node) => {
+    var _a;
+    return node.bind ? [node] : ((_a = node.children) != null ? _a : []).reduce((a, n) => a.concat(fields(n)), []);
+  };
   var frame;
   var values = {};
   var textScale = 1;
@@ -488,7 +514,7 @@
   }
   function close() {
     overlay.hidden = true;
-    overlay.replaceChildren();
+    overlay.textContent = "";
   }
   function sheet(title) {
     const box = el("section", "sheet");
@@ -497,15 +523,16 @@
     cancel.setAttribute("aria-label", "关闭");
     top.append(el("b", "", title), cancel);
     box.append(top);
-    overlay.replaceChildren(box);
+    overlay.append(box);
     overlay.hidden = false;
     return box;
   }
   function pick(node, put) {
+    var _a, _b;
     const box = sheet(node.label);
     for (const opt of node.options) {
-      const value2 = opt.value ?? opt;
-      const choice = button(opt.label ?? opt, null, () => {
+      const value2 = (_a = opt.value) != null ? _a : opt;
+      const choice = button((_b = opt.label) != null ? _b : opt, null, () => {
         close();
         put(value2);
       }, "option");
@@ -552,7 +579,7 @@
     }, 15e3);
     try {
       await api.invoke(id, payload);
-    } catch {
+    } catch (e) {
       retry.hidden = false;
       notice("操作未能确认，请刷新查看。");
     } finally {
@@ -561,16 +588,17 @@
     }
   }
   function form(node) {
+    var _a, _b;
     const entry = {};
     const secret = root.querySelector(keySelector);
     for (const field of fields(node)) {
       const key = keyFor(field);
-      const value2 = keyInput(field) ? secret?.value ?? "" : values[key] ?? null;
-      if (field.required && !String(value2 ?? "").trim()) {
+      const value2 = keyInput(field) ? (_a = secret == null ? void 0 : secret.value) != null ? _a : "" : (_b = values[key]) != null ? _b : null;
+      if (field.required && !String(value2 != null ? value2 : "").trim()) {
         const input = document.getElementById("compact-" + key);
-        const group = input?.closest("details");
+        const group = input == null ? void 0 : input.closest("details");
         if (group) group.open = true;
-        input?.focus();
+        input == null ? void 0 : input.focus();
         return notice("请填写" + field.label);
       }
       entry[field.bind] = value2;
@@ -584,12 +612,13 @@
   function send(action) {
     const payload = { ...action.args };
     if (dirty.size && ["create", "edit"].includes(frame.screen)) {
-      payload.draft = Object.fromEntries([...dirty].map((key) => ["data.form." + key, values[key]]));
+      payload.draft = {};
+      for (const key of dirty) payload.draft["data.form." + key] = values[key];
     }
     return invoke(action.id, payload);
   }
   function paint(reset) {
-    if (!frame?.view) return;
+    if (!(frame == null ? void 0 : frame.view)) return;
     width = root.clientWidth;
     const old = root.querySelector(keySelector);
     const offset = window.scrollY;
@@ -609,25 +638,27 @@
       }
     });
     const secret = root.querySelector(keySelector);
-    if (old && old.id === secret?.id) secret.value = old.value;
+    if (old && old.id === (secret == null ? void 0 : secret.id)) secret.value = old.value;
     syncAuth();
     if (reset) window.scrollTo(0, 0);
     else window.scrollTo(0, offset);
   }
   function receive(data) {
-    if (data?.error) {
+    var _a;
+    if (data == null ? void 0 : data.error) {
       retry.hidden = false;
-      root.replaceChildren(el("p", "callout warn", data.error));
+      root.textContent = "";
+      root.append(el("p", "callout warn", data.error));
       frame = null;
       return;
     }
-    if (!data?.view) return;
+    if (!(data == null ? void 0 : data.view)) return;
     retry.hidden = true;
-    const reset = frame?.stamp !== data.stamp;
+    const reset = (frame == null ? void 0 : frame.stamp) !== data.stamp;
     if (!reset && JSON.stringify(data.view) === JSON.stringify(frame.view)) {
       frame = data;
       for (const img of root.querySelectorAll("[data-picture]")) {
-        const src = data.pictures?.[img.dataset.picture];
+        const src = (_a = data.pictures) == null ? void 0 : _a[img.dataset.picture];
         if (src && img.src !== src) img.src = src;
       }
       const label2 = root.querySelector(".image-info .muted");
@@ -642,7 +673,7 @@
     }
     frame = data;
     const draft = { ...data.form };
-    for (const k of dirty) if (Object.hasOwn(draft, k)) draft[k] = values[k];
+    for (const k of dirty) if (Object.prototype.hasOwnProperty.call(draft, k)) draft[k] = values[k];
     values = draft;
     paint(reset);
   }
@@ -661,25 +692,22 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") close();
   });
-  document.querySelector("#classic").onclick = () => invoke("classic", {});
-  retry.onclick = () => invoke("reconnect", {});
   window.addEventListener("resize", () => {
     if (width !== root.clientWidth) paint(false);
     else root.querySelectorAll("textarea").forEach(stretch);
   });
-  if (api) {
+  window.startImageStudio((bridge, initialTheme, initialData) => {
+    api = bridge;
+    retry.onclick = () => invoke("reconnect", {});
+    theme(initialTheme);
+    receive(initialData);
     api.onTheme(theme);
-    api.onInit((p) => {
-      theme(p.theme);
-      receive(p.data);
-    });
     api.onPatch((p) => receive(p.data));
-    api.ready();
     setTimeout(() => {
       if (!frame) {
         retry.hidden = false;
-        root.replaceChildren(el("p", "muted", "正在等待主机数据，请刷新或打开兼容面板。"));
+        root.textContent = "正在等待主机数据，请刷新或改用原生面板。";
       }
     }, 4500);
-  } else root.textContent = "请从 DSH Go 中打开图片创作。";
+  });
 })();

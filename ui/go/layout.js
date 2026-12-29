@@ -24,11 +24,11 @@ const label = (item) => typeof item === 'object' ? item.label : item
 const modelName = (name) => name.replace(/^grok-imagine-image/i, 'Grok Imagine').replace(/^Grok Imagine-/, 'Grok Imagine ')
 
 export function parameterLabel(fields, values) {
-  const selected = fields.flatMap((f) => {
-    const chosen = values?.[f.bind?.split('.').at(-1)] ?? f.value
+  const selected = fields.map((f) => {
+    const chosen = values?.[f.bind?.split('.').pop()] ?? f.value
     const option = f.options?.find((item) => value(item) === chosen)
-    return option && chosen !== '_default' ? [label(option)] : []
-  })
+    return option && chosen !== '_default' ? label(option) : null
+  }).filter(Boolean)
   return '参数 · ' + (selected.slice(0, 2).join(' / ') || '默认设置')
 }
 
@@ -40,17 +40,17 @@ function compactDetail(body) {
   const hint = web && body[body.indexOf(web) - 1]
   const merge = imageAt >= 0 && info?.type === 'text' && web?.items.length === 1 &&
     hint?.tone === 'muted' && hint.text.includes('网页版')
-  return body.flatMap((n, i) => {
+  return body.map((n, i) => {
     if (merge) {
-      if (i === imageAt) return [{ ...n, caption: undefined }]
-      if (n === info) return [{ type: 'imageInfo', caption: body[imageAt].caption,
-        text: info.text, item: web.items[0], hint: hint.text }]
-      if (n === hint || n === web) return []
+      if (i === imageAt) return { ...n, caption: undefined }
+      if (n === info) return { type: 'imageInfo', caption: body[imageAt].caption,
+        text: info.text, item: web.items[0], hint: hint.text }
+      if (n === hint || n === web) return null
     }
     if (n.type === 'actions' && n.items.length > 1)
-      return [{ ...n, bar: actionIs(n.items[0], 'reference') ? 'image-tools' : 'text-tools' }]
-    return [n]
-  })
+      return { ...n, bar: actionIs(n.items[0], 'reference') ? 'image-tools' : 'text-tools' }
+    return n
+  }).filter(Boolean)
 }
 
 // 横向导航不改变页面动作，表单字段按常用程度分组。
@@ -69,7 +69,7 @@ export function compactView(view, values) {
     const prompt = form.children.find((n) => n.bind === 'data.form.prompt')
     const count = form.children.find((n) => n.bind === 'data.form.n')
     const others = form.children.filter((n) => n !== prompt && n !== count)
-      .flatMap((n) => n.type === 'collapsible' ? n.children : n)
+      .reduce((all, n) => all.concat(n.type === 'collapsible' ? n.children : n), [])
     const refs = pick.find((n) => n.type === 'gallery')
     const refLabel = refs ? '参考图 · ' + refs.items.length + ' 张' : '参考图 · 相册或历史'
     const config = { type: 'collapsible', label: parameterLabel(others, values),

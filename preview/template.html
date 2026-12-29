@@ -15,8 +15,8 @@
     <button class="icon-button" id="open-settings" title="预览设置" data-icon="sliders"></button>
     <div class="switch" id="modes" aria-label="布局模式">
       <button data-mode="both" data-icon="compare" aria-pressed="true">并排对比</button>
-      <button data-mode="current" aria-pressed="false">兼容版</button>
-      <button data-mode="compact" aria-pressed="false">紧凑版</button>
+      <button data-mode="current" aria-pressed="false">原生版</button>
+      <button data-mode="compact" aria-pressed="false">画布版</button>
     </div>
     <div class="utility">
       <button id="reset" data-icon="reset" title="恢复屏幕尺寸、示例数据和初始页面"><span>重置</span></button>
@@ -58,10 +58,10 @@
   <div id="stage" tabindex="0" aria-label="手机界面对照">
     <div id="devices">
       <section class="device" data-kind="current">
-        <div class="device-title"><strong>兼容版</strong><span>原生面板</span></div>
+        <div class="device-title"><strong>原生精简页</strong><span>默认入口</span></div>
       </section>
       <section class="device" data-kind="compact">
-        <div class="device-title"><strong>紧凑版</strong><span>v@@version@@</span></div>
+        <div class="device-title"><strong>紧凑画布</strong><span>v@@version@@</span></div>
       </section>
     </div>
   </div>
@@ -104,7 +104,7 @@
   <form method="dialog"><button class="icon-button" title="关闭" data-icon="close"></button></form>
   <h3>如何使用预览</h3>
   <p>两台手机共用一份模拟数据。任意一边切换模型、编辑提示词、选择图片或核对参数，另一边会同步。滚动和折叠互相独立。</p>
-  <p>左侧模拟原生兼容面板，右侧使用手机紧凑页的布局和控件。点击「生成结果」试用图片操作，在创作页展开「参数」可比较选项布局。</p>
+  <p>左侧模拟「生图」默认打开的原生精简页，右侧复用可选画布的布局和控件。点击「生成结果」试用图片操作，在创作页展开「参数」可比较选项布局。</p>
   <p>屏幕按逻辑像素计算。首屏数据来自当前网页的实际测量。字体、系统栏和弹窗是浏览器近似模拟，最终以 Android 真机显示为准。</p>
   <p>生成只返回本地示例图。添加连接时输入 demo 即可试选模型，列表为内置示例，不会连接站点。请勿输入真实密钥。</p>
 </dialog>

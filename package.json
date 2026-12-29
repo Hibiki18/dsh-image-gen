@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-gen",
-  "version": "1.5.0-beta.2",
+  "version": "1.5.0-beta.3",
   "private": true,
   "description": "图片创作 · 在 DeepSeek Harness 和 DSH Go 中使用 Grok Imagine、GPT Image、MiniMax、Seedream、万相、Gemini、Venice 及兼容服务。",
   "type": "module",
@@ -48,15 +48,15 @@
           "id": "create-image",
           "label": { "zh": "生图", "en": "Draw" },
           "icon": "generate-image",
-          "effect": { "type": "open", "page": "canvas:compact" }
+          "effect": { "type": "open", "page": "panel:studio" }
         }
       ],
       "panels": [
         {
           "id": "studio",
-          "title": { "zh": "图片创作（兼容）", "en": "Studio Classic" },
+          "title": { "zh": "图片创作", "en": "Image Studio" },
           "icon": "palette",
-          "placement": ["plugin", "features"]
+          "placement": ["chat.panel", "session.tab", "features", "plugin"]
         }
       ],
       "canvases": [
@@ -66,9 +66,9 @@
           "entry": "index.html",
           "presentation": "page",
           "fallbackPanel": "studio",
-          "title": { "zh": "图片创作", "en": "Image Studio" },
+          "title": { "zh": "图片创作（画布）", "en": "Studio Canvas" },
           "icon": "palette",
-          "placement": ["chat.panel", "session.tab", "features"]
+          "placement": ["features"]
         }
       ]
     }

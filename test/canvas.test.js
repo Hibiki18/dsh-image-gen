@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createService } from '../lib/service.js'
 import { canvasFrame } from '../mobile/canvas.js'
@@ -16,12 +17,14 @@ const walk = (obj) => obj && typeof obj === 'object' ? [obj, ...Object.values(ob
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP////8J+wP9o9FJCgAAAABJRU5ErkJggg=='
 const scope = { sessionId: 'compact-test' }
 
-test('安装包入口指向离线紧凑页，兼容面板可回退，生产脚本不打入模拟服务', async () => {
+test('生图只打开原生面板，画布为独立可选入口，生产脚本不打入模拟服务', async () => {
   const { files, dshGo } = JSON.parse(await readFile(join(dir, 'package.json')))
   const [canvas] = dshGo.contributes.canvases
   assert.ok(dshGo.capabilities.includes('canvas'))
   assert.ok(files.includes(canvas.root))
-  assert.equal(dshGo.contributes['composer.actions'][0].effect.page, 'canvas:' + canvas.id)
+  assert.equal(dshGo.contributes['composer.actions'][0].effect.page, 'panel:studio')
+  assert.equal(canvas.fallbackPanel, 'studio')
+  assert.deepEqual(canvas.placement, ['features'])
   assert.ok(dshGo.contributes.panels.some((p) => p.id === canvas.fallbackPanel))
   const asset = (path) => readFile(join(dir, canvas.root, path), 'utf8')
   const html = await asset(canvas.entry)
@@ -29,7 +32,9 @@ test('安装包入口指向离线紧凑页，兼容面板可回退，生产脚�
   assert.match(html, /href="app.css"/)
   assert.match(await asset('app.css'), /\.reference-row/)
   const js = await asset('app.js')
-  assert.match(js, /dshCanvas/)
+  assert.ok(html.indexOf('src="start.js"') > 0 && html.indexOf('src="start.js"') < html.indexOf('href="app.css"'))
+  assert.match(await asset('start.js'), /dshCanvas/)
+  assert.match(js, /startImageStudio/)
   assert.match(js, /password/)
   assert.doesNotMatch(js, /createHost\(|sk-fixture|api\.demo\.cc|landscape\(|fetch\(|输入 demo 试用/)
 })
@@ -44,6 +49,44 @@ test('画布状态按 32 KiB 限制裁剪缩略图，始终保留表单、动作
   assert.equal(frame.view.bind, view.bind)
   assert.equal(frame.view.value, undefined)
   assert.ok(Object.keys(frame.pictures).length > 0 && Object.keys(frame.pictures).length < 12)
+})
+
+test('画布延迟提供通道，丢失首次 ready 后能恢复，收到 init 后停止重试且不自动调用任何操作', async () => {
+  const source = await readFile(join(dir, 'canvas/start.js'), 'utf8')
+  const status = {}, classic = {}, scheduled = new Map(), actions = []
+  let init, patch, tries = 0, calls = 0, next = 1
+  const window = {}
+  runInNewContext(source, {
+    window, document: { getElementById: (id) => id === 'studio' ? status : classic },
+    setTimeout(fn, ms) { scheduled.set(++next, { fn, ms }); return next },
+    clearTimeout(id) { scheduled.delete(id) },
+  })
+  function tick() {
+    const entry = [...scheduled].find(([, t]) => t.ms === 180)
+    assert.ok(entry)
+    scheduled.delete(entry[0])
+    entry[1].fn()
+  }
+  tick()
+  window.dshCanvas = {
+    onInit(fn) { init = fn }, onPatch(fn) { patch = fn }, onTheme() {},
+    ready() { if (++tries === 3) init({ data: 'initial' }) },
+    async invoke(id) { actions.push(id) },
+  }
+  tick()
+  tick()
+  tick()
+  patch({ data: 'latest' })
+  window.startImageStudio((api, _, data) => {
+    assert.equal(api, window.dshCanvas)
+    assert.equal(data, 'latest')
+    calls++
+  })
+  assert.equal(calls, 1)
+  assert.equal(scheduled.size, 0)
+  assert.deepEqual(actions, [])
+  classic.onclick()
+  assert.deepEqual(actions, ['classic'])
 })
 
 test('紧凑页订阅、密钥只提交一次、选图保留草稿、跨面板不能消费确认、重复提交只请求一次', async (t) => {

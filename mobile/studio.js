@@ -7,6 +7,7 @@ import { capability, generation, values } from './fields.js'
 import { exportOriginal, thumbnailQueue } from './media.js'
 import { short, studioView } from './view.js'
 import { canvasFrame, registerCanvas } from './canvas.js'
+import { nativeView } from './native.js'
 
 const panel = 'studio'
 const emptyPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP////8J+wP9o9FJCgAAAABJRU5ErkJggg=='
@@ -72,6 +73,9 @@ function goTo(s, screen) {
 
 function publish(s) {
   const data = { form: { ...s.fields }, pictures: { ...s.pictures }, preview: s.preview || '' }
+  if (!s.scope.compact) data.tabs = {
+    area: s.area ?? 'create', parameters: '生成参数 · ' + (s.fields.n ?? 1) + ' 张',
+  }
   if (s.scope.compact && !s.canvasView) return
   const frame = s.scope.compact ? canvasFrame(s.canvasView, s.screen, s.stamp, data) : data
   for (const emit of s.listeners) emit(frame)
@@ -134,7 +138,7 @@ function picked(s, bridge, event, states) {
   return refresh()
 }
 
-export function installStudio(ctx, service) {
+export function installStudio(ctx, service, layout = nativeView) {
   const bridge = ctx.dshGo
   const states = new Map()
   const thumbs = thumbnailQueue()
@@ -201,23 +205,25 @@ export function installStudio(ctx, service) {
           return { $: 'data.pictures.' + key }
         }
         const result = studioView(s, config, caps, service, pic)
+        const oldArea = s.area
         if (scope.compact) s.canvasView = result
+        else s.area = result.children[0].items.find((item) => item.icon === 'check').action.id
         // 桥接动态数据按 4 Hz 合并。已有订阅时紧接着返回新表单，会在首屏读到上个页面的值。
         // 仅在表单切换时等待这次合并窗口，普通刷新、输入和首个订阅不增加整轮延时。
-        const settle = !scope.compact && s.listeners.size && Object.keys(s.fields).length && oldForm !== JSON.stringify(s.fields)
+        const settle = !scope.compact && s.listeners.size && (oldArea !== s.area ||
+          (Object.keys(s.fields).length && oldForm !== JSON.stringify(s.fields)))
         const wait = Math.max(2, 260 - (performance.now() - (s.emitted ?? 0)))
         publish(s)
         if (settle) await delay(wait)
-        return result
+        return scope.compact ? result : layout(result, s.screen)
       } catch (e) {
         goTo(s, 'create')
         s.warning = publicError(e)
         const fallback = studioView(s, { profiles: [] }, caps, service, () => emptyPixel)
-        if (scope.compact) {
-          s.canvasView = fallback
-          publish(s)
-        }
-        return fallback
+        if (scope.compact) s.canvasView = fallback
+        else s.area = 'create'
+        publish(s)
+        return scope.compact ? fallback : layout(fallback, s.screen)
       }
     })
   }
@@ -310,6 +316,14 @@ export function installStudio(ctx, service) {
   async function run(s, event) {
     const { action, value } = event
     if (action === 'picked') return picked(s, bridge, event, states)
+    if (!s.scope.compact && action === 'navigate') {
+      if (value?.stamp !== s.stamp || value.bind !== 'data.tabs.area' ||
+        !['create', 'history', 'connections'].includes(value.value)) return refresh()
+      if (value.value === 'history') s.cursors = []
+      s.warning = ''
+      goTo(s, value.value)
+      return refresh()
+    }
     const target = s.actions[value?.index]
     if (!target || target.id !== action || value?.stamp !== s.stamp) return refresh()
     const args = target.args
@@ -325,7 +339,7 @@ export function installStudio(ctx, service) {
         if (v === 'none') clearKey(s)
         return refresh()
       }
-      return { patch: { form: changed } }
+      return { patch: { form: changed, ...(key === 'n' && { tabs: { parameters: '生成参数 · ' + v + ' 张' } }) } }
     }
     s.warning = ''
     const to = (screen) => { goTo(s, screen); return refresh() }
@@ -508,7 +522,7 @@ export function installStudio(ctx, service) {
       await view(scope, { features: ['files', 'attach'] })
     } catch {
       if (signal.aborted) return
-      for (const emit of stateFor(scope).listeners) emit({ error: '无法加载图片创作，请重试或打开兼容面板。' })
+      for (const emit of stateFor(scope).listeners) emit({ error: '无法加载图片创作，请重试或改用原生面板。' })
     }
   }
   bridge.panel(panel, { view, data: subscribe, actions: { picked: handle } })

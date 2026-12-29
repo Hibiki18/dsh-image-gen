@@ -8,7 +8,7 @@ await build({
   charset: 'utf8',
   platform: 'browser',
   format: 'iife',
-  target: 'chrome100',
+  target: 'chrome65',
   legalComments: 'none',
 })
 

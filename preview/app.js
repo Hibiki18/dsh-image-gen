@@ -1,4 +1,5 @@
 import { createHost, walk } from './host.js'
+import { nativeView } from '../mobile/native.js'
 import { compactView, pages, analyze, parameterLabel } from '../ui/go/layout.js'
 import { drawPanel, updateFields, el, pressed, button, keyFor, keyInput, stretch } from '../ui/go/render.js'
 import { icon, icons } from '../ui/go/icons.js'
@@ -9,7 +10,7 @@ const stage = $('#stage'), devices = $('#devices'), controls = $('#controls')
 const frames = all('.device').map((frame) => {
   frame.append($('#device-template').content.cloneNode(true))
   if (frame.dataset.kind === 'compact') {
-    const link = button('打开兼容面板', null, () => $('#modes [data-mode=current]').click(), 'classic-link')
+    const link = button('改用原生面板', null, () => $('#modes [data-mode=current]').click(), 'classic-link')
     $('.scroll', frame).replaceChildren($('.content', frame), link)
   }
   return { frame, root: $('.content', frame), scroll: $('.scroll', frame), fold: new Map(),
@@ -133,8 +134,14 @@ window.addEventListener('preview-download', (event) => {
 })
 
 function edit(node, value) {
+  if (node.bind === 'data.tabs.area') return send(node.onChange, { bind: node.bind, value }, frames[0].root)
   values[keyFor(node)] = value
   updateFields(frames.map((frame) => frame.root), node, value)
+  if (keyFor(node) === 'n') {
+    const summary = all('summary span', frames[0].root).find((e) => e.textContent.startsWith('生成参数 · '))
+    if (summary) summary.textContent = '生成参数 · ' + value + ' 张'
+    snapshot.data.tabs.parameters = '生成参数 · ' + value + ' 张'
+  }
   if (keyInput(node)) return
   host.send(node.onChange, { bind: node.bind, value }).then((effect) => {
     if (effect?.type === 'refresh') return refresh()
@@ -243,7 +250,7 @@ function render() {
   for (const f of frames) {
     const oldScroll = f.scroll.scrollTop
     if (changed) f.fold.clear()
-    drawPanel(f.root, f.id === 'compact' ? compactView(view, values) : view, {
+    drawPanel(f.root, f.id === 'compact' ? compactView(view, values) : nativeView(view, snapshot.screen), {
       id: f.id, width: width - (f.id === 'compact' ? 32 : 88), textScale, values, data: snapshot.data, fold: f.fold,
       keyHint: '输入 demo 试用，请勿填真实 Key', mockKey: (v) => v.trim() ? 'demo' : '',
       send, edit, form, pick, inspect, measure,
