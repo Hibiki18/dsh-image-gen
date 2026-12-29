@@ -1,0 +1,39 @@
+@import "./controls.css";
+
+html { background:var(--dsh-bg,transparent); color-scheme:light dark }
+body.phone {
+  margin:0 auto;
+  max-width:620px;
+  background:var(--surface);
+  padding:0 16px calc(20px + env(safe-area-inset-bottom,0px));
+  -webkit-tap-highlight-color:transparent;
+}
+.phone[data-theme=light]{ color-scheme:light }
+.phone[data-theme=dark]{ color-scheme:dark }
+.content{ min-height:90px }
+.content>.stack{ gap:12px }
+.content>.compact-detail{ gap:7px }
+.tabs{
+  position:sticky;top:0;z-index:1;
+  background:var(--surface);
+}
+input, textarea, button, summary { touch-action:manipulation }
+input, textarea, .fold { scroll-margin-block:70px 25px }
+footer { display:flex;align-items:center;justify-content:center;gap:16px;margin-top:14px }
+footer button { color:var(--dim);font-size:13px;min-height:48px;padding:0 8px }
+#retry { color:var(--accent) }
+#message {
+  position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:4;
+  width:max-content;max-width:88%;padding:10px 15px;border-radius:12px;
+  background:var(--ink);color:var(--surface);box-shadow:0 4px 16px #0003;
+  font-size:14px;overflow-wrap:anywhere;pointer-events:none;
+}
+.overlay { position:fixed }
+.sheet { max-width:620px;margin:0 auto;padding-bottom:calc(20px + env(safe-area-inset-bottom,0px)) }
+.sheet-heading { display:flex;align-items:center }
+.large-image { max-height:60vh;object-fit:contain }
+button:focus-visible { outline-offset:-2px }
+.tile img:not([src]) { background:var(--well);min-height:50px }
+@media (max-width:310px) {
+  body.phone { padding-inline:8px }
+}

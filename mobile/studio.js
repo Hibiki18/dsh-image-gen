@@ -1,10 +1,12 @@
 import { check, MiB, publicError, uid, serialized } from '../lib/common.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dataURL, inspect } from '../lib/images.js'
-import { connectionDraft, fingerprint, INBOX, makeBinder, readConnection } from './config.js'
+import { connectionDraft, connectionKey, INBOX, makeBinder, readConnection } from './config.js'
+import { normalizeBase } from '../lib/profiles.js'
 import { capability, generation, values } from './fields.js'
 import { exportOriginal, thumbnailQueue } from './media.js'
 import { short, studioView } from './view.js'
+import { canvasFrame, registerCanvas } from './canvas.js'
 
 const panel = 'studio'
 const emptyPixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP////8J+wP9o9FJCgAAAABJRU5ErkJggg=='
@@ -25,6 +27,31 @@ function select(s, profile, model = profile?.models[0]) {
   s.model = model
 }
 
+function clearKey(s) {
+  clearTimeout(s.keyTimer)
+  s.pendingKey = null
+  s.keyField = 'apiKey_' + uid()
+}
+
+function rememberKey(s, target, value, inbox = false) {
+  clearKey(s)
+  // 选择更换后，即便新 Key 失效，也不能悄悄改回原凭据发请求。退出编辑后原连接不受影响。
+  s.draft.hasKey = false
+  const key = value.trim()
+  check(/^[\x21-\x7e]{1,4096}$/.test(key), 'API Key 只能包含一行非空字符，请检查空格和换行。')
+  s.pendingKey = { key, base: normalizeBase(target.base, target.kind), auth: target.auth, inbox }
+  // 临时凭据只服务于这一次选模型流程。过期后禁止回退到其他密钥。
+  s.keyTimer = setTimeout(() => {
+    clearKey(s)
+    if (s.screen === 'edit' || s.screen === 'catalog') {
+      s.warning = '临时 API Key 已过期，请重新输入。'
+      goTo(s, 'edit')
+      s.invalidate()
+    }
+  }, 5 * 60000)
+  s.keyTimer.unref?.()
+}
+
 function goTo(s, screen) {
   if (s.screen !== screen) s.filter = ''
   s.stamp = uid()
@@ -33,19 +60,21 @@ function goTo(s, screen) {
   s.actions = []
   s.fields = {}
   s.pictures = {}
+  s.canvasView = null
   s.pick = null
-  if (screen !== 'bind') {
-    clearTimeout(s.fileTimer)
-    s.fileKey = null
-    s.expected = null
-  }
+  if (!['edit', 'catalog', 'running'].includes(screen)) clearKey(s)
   if (screen !== 'review') s.plan = null
-  if (screen !== 'catalog') s.catalog = null
+  if (screen !== 'catalog') {
+    s.catalog = null
+    s.candidate = null
+  }
 }
 
 function publish(s) {
   const data = { form: { ...s.fields }, pictures: { ...s.pictures }, preview: s.preview || '' }
-  for (const emit of s.listeners) emit(data)
+  if (s.scope.compact && !s.canvasView) return
+  const frame = s.scope.compact ? canvasFrame(s.canvasView, s.screen, s.stamp, data) : data
+  for (const emit of s.listeners) emit(frame)
   s.emitted = performance.now()
 }
 
@@ -76,20 +105,11 @@ function picked(s, bridge, event, states) {
   const { status, files } = event.value ?? {}
   if (status === 'cancelled') return []
   if (request.key) {
-    check(s.screen === 'bind' && status === 'selected' && files?.length === 1 &&
+    check(s.screen === 'edit' && status === 'selected' && files?.length === 1 &&
       /\.txt$/i.test(files[0].name) && files[0].bytes <= 4100, '请选择只含密钥的 .txt 文件。')
     const value = Buffer.from(bridge.readPickedFile(files[0].handle)).toString('utf8').trim()
-    check(/^[\x21-\x7e]{1,4096}$/.test(value), '文件只能包含一行有效密钥。')
-    // 不放进视图、草稿、操作参数或持久资料，离开此确认页即丢弃。
-    s.fileKey = value
-    s.fileTimer = setTimeout(() => {
-      s.fileKey = null
-      s.warning = '密钥文件已过期，请重新选择。'
-      s.stamp = uid()
-      if (!s.running) bridge.refresh(panel, s.scope)
-    }, 120000)
-    s.fileTimer.unref?.()
-    goTo(s, 'bind')
+    rememberKey(s, { ...s.draft, ...s.editing }, value)
+    goTo(s, 'edit')
     return refresh()
   }
   check(s.screen === 'create', '请重新选择图片。')
@@ -122,10 +142,15 @@ export function installStudio(ctx, service) {
   const stop = new AbortController()
   const { signal } = stop
   const stateFor = (scope) => {
-    const key = JSON.stringify([scope.backend ?? 'dsh', scope.sessionId ?? ''])
+    // 同一会话可同时打开兼容面板与紧凑页。两者的表单和一次性确认标识不可串用。
+    const key = JSON.stringify([scope.backend ?? 'dsh', scope.sessionId ?? '', !!scope.compact])
     let s = states.get(key)
     if (!s) {
       s = initial(scope)
+      s.invalidate = () => {
+        if (!scope.compact) bridge.refresh(panel, scope)
+        else if (s.listeners.size) void renderCanvas(scope)
+      }
       states.set(key, s)
     }
     s.seen = Date.now()
@@ -134,7 +159,7 @@ export function installStudio(ctx, service) {
   const purge = () => {
     for (const [key, s] of states) {
       if (!s.running && !s.listeners.size && (Date.now() - s.seen > 15 * 60000 || states.size > 24)) {
-        clearTimeout(s.fileTimer)
+        clearKey(s)
         states.delete(key)
       }
     }
@@ -176,9 +201,10 @@ export function installStudio(ctx, service) {
           return { $: 'data.pictures.' + key }
         }
         const result = studioView(s, config, caps, service, pic)
+        if (scope.compact) s.canvasView = result
         // 桥接动态数据按 4 Hz 合并。已有订阅时紧接着返回新表单，会在首屏读到上个页面的值。
         // 仅在表单切换时等待这次合并窗口，普通刷新、输入和首个订阅不增加整轮延时。
-        const settle = s.listeners.size && Object.keys(s.fields).length && oldForm !== JSON.stringify(s.fields)
+        const settle = !scope.compact && s.listeners.size && Object.keys(s.fields).length && oldForm !== JSON.stringify(s.fields)
         const wait = Math.max(2, 260 - (performance.now() - (s.emitted ?? 0)))
         publish(s)
         if (settle) await delay(wait)
@@ -186,7 +212,12 @@ export function installStudio(ctx, service) {
       } catch (e) {
         goTo(s, 'create')
         s.warning = publicError(e)
-        return studioView(s, { profiles: [] }, caps, service, () => emptyPixel)
+        const fallback = studioView(s, { profiles: [] }, caps, service, () => emptyPixel)
+        if (scope.compact) {
+          s.canvasView = fallback
+          publish(s)
+        }
+        return fallback
       }
     })
   }
@@ -202,7 +233,7 @@ export function installStudio(ctx, service) {
       s.running = null
       if (s.stamp === stamp) fn()
       else if (!s.warning) s.warning = '后台任务已结束，请查看相关记录。'
-      bridge.refresh(panel, s.scope)
+      s.invalidate()
     })
     Promise.resolve().then(work).then(
       (result) => finish(() => done(result)),
@@ -220,16 +251,80 @@ export function installStudio(ctx, service) {
     goTo(s, 'detail')
   }
 
+  async function openEditor(s, draft) {
+    clearKey(s)
+    s.draft = draft
+    s.editing = {}
+    s.manual = false
+    s.hasInbox = false
+    try {
+      s.hasInbox = !!(await ctx.credentials.describe?.(INBOX))?.configured
+    } catch {
+      // 某些主机没有插件凭据设置，直接输入不依赖该能力。
+    }
+    goTo(s, 'edit')
+    return refresh()
+  }
+
+  function saveConnection(s, draft) {
+    const original = s.draft, source = s.pendingKey
+    return start(s, '正在保存连接', () => bind(original, draft, signal, source), (result) => {
+      s.profile = { id: result.id }
+      s.warning = result.warning
+      goTo(s, 'create')
+    }, 'edit')
+  }
+
+  function submitConnection(s, raw) {
+    // 私密字段不注册 onChange，也不进入通用表单状态。轮换绑定，使返回编辑时旧输入失效。
+    const bind = 'data.form.' + s.keyField
+    const { [bind]: entered = '', ...ordinary } = raw ?? {}
+    s.keyField = 'apiKey_' + uid()
+    check(typeof entered === 'string', '请检查 API Key。')
+    if (entered.trim()) {
+      clearKey(s)
+      s.draft.hasKey = false
+    }
+    const form = values(s, ordinary)
+    s.editing = { ...s.editing, ...form }
+    const p = readConnection(s.draft, form, s.manual)
+    if (p.auth === 'none') clearKey(s)
+    else if (entered.trim()) rememberKey(s, p, entered)
+    const key = connectionKey(s.draft, p, s.pendingKey)
+    if (s.manual) return saveConnection(s, p)
+    const pending = s.pendingKey
+    return start(s, '正在读取模型列表', async () => {
+      if (pending?.inbox)
+        check((await ctx.credentials.resolve(INBOX))?.value === key, '待用密钥已变化，请重新选择。')
+      // 目录请求只使用当前表单的快照，不把密钥或未保存的连接写进配置文件。
+      return service.models({ draft: { ...p, key } }, signal)
+    }, (result) => {
+      const catalog = Array.isArray(result) ? { models: result } : result
+      s.candidate = p
+      s.catalog = catalog
+      s.selected = p.models.filter((id) => catalog.models.includes(id))
+      goTo(s, 'catalog')
+    }, 'edit')
+  }
+
   async function run(s, event) {
     const { action, value } = event
     if (action === 'picked') return picked(s, bridge, event, states)
     const target = s.actions[value?.index]
     if (!target || target.id !== action || value?.stamp !== s.stamp) return refresh()
     const args = target.args
+    if (s.scope.compact && value.draft && ['edit', 'create'].includes(s.screen)) {
+      // Canvas 输入时不调用桥接。打开选择器或切页前，只同步当前页面已声明的非密钥字段。
+      for (const [name, v] of Object.entries(values(s, value.draft))) keepDraft(s, name, v)
+    }
     if (action === 'change') {
       const changed = values(s, { [value.bind]: value.value })
       const [[key, v]] = Object.entries(changed)
       keepDraft(s, key, v)
+      if (s.screen === 'edit' && key === 'auth') {
+        if (v === 'none') clearKey(s)
+        return refresh()
+      }
       return { patch: { form: changed } }
     }
     s.warning = ''
@@ -241,7 +336,7 @@ export function installStudio(ctx, service) {
     }
     switch (action) {
       case 'refresh': return refresh()
-      case 'web': case 'plugins': return { type: 'open', page: action }
+      case 'web': return { type: 'open', page: action }
       case 'new': case 'profiles': case 'connections': case 'create': case 'models': return to(action)
       case 'history': s.cursors = []; return to('history')
       case 'next': s.cursors.push(s.history.next); return to('history')
@@ -328,32 +423,26 @@ export function installStudio(ctx, service) {
         const src = bridge.stageAttachment({ name, body: image.bytes, mediaType: image.mime })
         return { type: 'attach', src, name, mediaType: image.mime }
       }
-      case 'preset': s.draft = connectionDraft(args.kind); s.editing = {}; return to('edit')
+      case 'preset': return openEditor(s, connectionDraft(args.kind))
       case 'manage': {
         const p = await profile(args.id)
         s.draft = connectionDraft(p.kind, p)
         return to('manage')
       }
-      case 'edit': s.editing = {}; return to('edit')
+      case 'edit': return openEditor(s, s.draft)
+      case 'toggleManual':
+        s.manual = !s.manual
+        return to('edit')
+      case 'useInbox': {
+        const key = (await ctx.credentials.resolve(INBOX))?.value
+        check(key, '没有待用密钥，请直接填写 API Key。')
+        rememberKey(s, { ...s.draft, ...s.editing }, key, true)
+        return to('edit')
+      }
       case 'pickKey':
         s.pick = { key: true, stamp: s.stamp }
         return { type: 'pickFile', action: 'picked', maxFiles: 1 }
-      case 'checkConnection': case 'reloadKey':
-        if (action === 'checkConnection') s.draft = readConnection(s.draft, values(s, value.values))
-        clearTimeout(s.fileTimer)
-        s.fileKey = null
-        if (s.draft.replace && s.draft.auth !== 'none')
-          s.expected = fingerprint((await ctx.credentials.resolve(INBOX))?.value)
-        return to('bind')
-      case 'save': {
-        const draft = s.draft
-        const source = { fileKey: s.fileKey, expected: s.expected }
-        return start(s, '正在保存连接', () => bind(draft, signal, source), (result) => {
-          s.profile = { id: result.id }
-          s.warning = result.warning
-          goTo(s, 'create')
-        }, 'bind')
-      }
+      case 'readModels': case 'saveConnection': return submitConnection(s, value.values)
       case 'default': case 'remove': {
         const { id, revision } = s.draft
         await service.connections.update({ action, id, revision })
@@ -384,9 +473,14 @@ export function installStudio(ctx, service) {
       }
       case 'saveModels':
         check(s.selected.length, '请至少选择一个模型。')
+        if (s.candidate) {
+          const draft = { ...s.candidate, models: s.selected, specs: s.catalog.specs }
+          s.editing.models = s.selected.join('\n')
+          return saveConnection(s, draft)
+        }
         await service.connections.update({ ...s.draft, action: 'save', models: s.selected, specs: s.catalog.specs })
         return to('connections')
-      case 'discardModels': return to('manage')
+      case 'discardModels': return to(s.candidate ? 'edit' : 'manage')
     }
   }
 
@@ -402,21 +496,28 @@ export function installStudio(ctx, service) {
       }
     })
   }
-  bridge.panel(panel, {
-    view,
-    data(scope, emit) {
-      const s = stateFor(scope)
-      s.listeners.add(emit)
-      publish(s)
-      return () => s.listeners.delete(emit)
-    },
-    actions: { picked: handle },
-  })
+  function subscribe(scope, emit) {
+    const s = stateFor(scope)
+    s.listeners.add(emit)
+    publish(s)
+    return () => s.listeners.delete(emit)
+  }
+  async function renderCanvas(scope) {
+    if (signal.aborted) return
+    try {
+      await view(scope, { features: ['files', 'attach'] })
+    } catch {
+      if (signal.aborted) return
+      for (const emit of stateFor(scope).listeners) emit({ error: '无法加载图片创作，请重试或打开兼容面板。' })
+    }
+  }
+  bridge.panel(panel, { view, data: subscribe, actions: { picked: handle } })
   bridge.on(panel, handle)
+  registerCanvas(bridge, { subscribe, handle, render: renderCanvas })
   return () => {
     stop.abort()
     clearInterval(sweep)
-    for (const s of states.values()) clearTimeout(s.fileTimer)
+    for (const s of states.values()) clearKey(s)
     states.clear()
     thumbs.dispose()
   }

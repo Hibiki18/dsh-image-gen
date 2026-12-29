@@ -31,6 +31,7 @@ async function fixture(t, { send, profile = defaults, caps = features } = {}) {
   const records = new Map(), requests = [], attached = []
   const credentials = {
     resolve: async (name) => ({ value: records.get(name) }),
+    describe: async (name) => ({ configured: records.has(name) }),
     set: async (name, value) => records.set(name, value),
     unset: async (name) => records.delete(name),
   }
@@ -99,9 +100,18 @@ async function fixture(t, { send, profile = defaults, caps = features } = {}) {
     return target
   }
   const tap = async (id, index = 0) => invoke(await action(id, index))
-  const submit = async (id, override) => {
+  const submit = async (id, override, apiKey) => {
     const act = await action(id)
-    return invoke(act, { values: valueMap({ ...data.form, ...override }) })
+    const values = valueMap({ ...data.form, ...override })
+    if (apiKey !== undefined) {
+      const input = nodes(await view()).find((n) => n.bind?.startsWith('data.form.apiKey_'))
+      assert.ok(input && !input.onChange && !input.value)
+      assert.ok(!Object.keys(data.form).some((k) => k.startsWith('apiKey_')))
+      values[input.bind] = apiKey
+    }
+    const result = await invoke(act, { values })
+    assert.ok(!JSON.stringify(result).includes(key))
+    return result
   }
   const until = async (predicate) => {
     for (let i = 0; i < 200; i++) {
@@ -120,29 +130,36 @@ async function fixture(t, { send, profile = defaults, caps = features } = {}) {
   return { root, service, requests, records, services, view, tap, action, submit, invoke, ready, until, pick, attached, host }
 }
 
-test('原生配置只写凭据，明确绑定到核对过的地址，不把密钥放入面板和连接文件', async (t) => {
-  const f = await fixture(t, { profile: null })
+test('添加页填写 Key 后即可读取 Grok 模型，选好才保存，面板和连接文件不回显密钥', async (t) => {
+  const f = await fixture(t, { profile: null, send: () => Response.json({ models: ['available-image'] }) })
   assert.throws(() => Config({ mobile: { apiKey: key } }))
   await f.tap('new')
   await f.tap('preset', Object.keys(providers).indexOf('grok'))
-  await f.submit('checkConnection', { name: 'Grok 主站' })
-  await f.tap('save')
-  await f.ready('save')
+  await f.submit('readModels', { name: 'Grok 主站' })
+  assert.match(JSON.stringify(await f.view()), /请填写 API Key/)
+  assert.equal(f.requests.length, 0)
+  await f.submit('readModels', { name: 'Grok 主站' }, key)
+  const listed = await f.ready('saveModels')
+  assert.match(JSON.stringify(listed), /available-image/)
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.requests[0].url, providers.grok.base + '/image-generation-models')
+  assert.equal(f.requests[0].options.method, 'GET')
+  assert.equal(f.requests[0].options.headers.Authorization, 'Bearer ' + key)
+  assert.equal(f.records.size, 0)
   assert.equal((await f.service.connections.list()).profiles.length, 0)
-  f.records.set(INBOX, key)
-  await f.tap('reloadKey')
-  await f.tap('save')
+  await f.tap('toggleModel')
+  await f.tap('saveModels')
   await f.ready('review')
-  assert.equal(f.records.has(INBOX), false)
+  assert.equal((await f.service.connections.resolve()).model, 'available-image')
   assert.ok(!(await readFile(join(f.root, 'connections.json'), 'utf8')).includes(key))
   assert.equal((await f.service.connections.resolve()).key, key)
   await f.tap('connections')
   await f.tap('manage')
   await f.tap('edit')
-  await f.submit('checkConnection', { base })
-  assert.match(JSON.stringify(await f.view()), /更改地址/)
+  await f.submit('readModels', { base })
+  assert.match(JSON.stringify(await f.view()), /地址或鉴权已更改/)
   assert.equal((await f.service.connections.resolve()).p.base, providers.grok.base)
-  assert.equal(f.requests.length, 0)
+  assert.equal(f.requests.length, 1)
 })
 
 test('面板生成保存一次，隔离会话、抵抗重复提交，历史可复用参数并用原图编辑', async (t) => {
@@ -290,15 +307,16 @@ test('导出到下载目录时保留字节，不覆盖同名文件', async (t) =
   assert.equal(await readFile(file, 'utf8'), '用户文件')
 })
 
-test('绑定前密钥变化会阻止复用，可改用一次文件导入，保存后保留其他待用密钥', async (t) => {
+test('手填模型时可在添加页导入文件，绑定前待用凭据变化会被拒绝', async (t) => {
   const f = await fixture(t, { profile: null })
   f.records.set(INBOX, 'old-secret')
   await f.tap('new')
   await f.tap('preset')
-  await f.submit('checkConnection', { name: 'OpenAI' })
+  await f.tap('toggleManual')
+  await f.tap('useInbox')
   f.records.set(INBOX, 'different-secret')
-  await f.tap('save')
-  assert.match(JSON.stringify(await f.ready('save')), /变化/)
+  await f.submit('saveConnection', { name: 'OpenAI' })
+  assert.match(JSON.stringify(await f.ready('saveConnection')), /变化/)
   assert.equal((await f.service.connections.list()).profiles.length, 0)
   const [effect] = await f.tap('pickKey')
   assert.equal(effect.type, 'pickFile')
@@ -306,8 +324,8 @@ test('绑定前密钥变化会阻止复用，可改用一次文件导入，保�
     status: 'selected', files: [{ handle: 'secret', name: 'model.txt', bytes: 20 }],
   })
   assert.ok(!JSON.stringify(picked).includes(key))
-  assert.match(JSON.stringify(await f.view()), /已读取密钥/)
-  await f.tap('save')
+  assert.match(JSON.stringify(await f.view()), /已暂存/)
+  await f.submit('saveConnection', {})
   await f.ready('review')
   assert.equal((await f.service.connections.resolve()).key, key)
   assert.equal(f.records.get(INBOX), 'different-secret')
@@ -339,6 +357,99 @@ test('模型目录可搜索、增选、保存，多连接能切换默认值并�
   assert.equal((await f.service.connections.list()).profiles.length, 2)
   await f.tap('remove')
   assert.equal((await f.service.connections.resolve()).p.name, defaults.name)
+})
+
+test('读取失败不写凭据，手动填模型可沿用同站暂存 Key，无需再查一次', async (t) => {
+  const f = await fixture(t, {
+    profile: null, caps: [], send: () => Response.json({ error: { message: '拒绝访问 ' + key } }, { status: 401 }),
+  })
+  await f.tap('new')
+  await f.tap('preset')
+  await f.submit('readModels', { name: '自定义站', base, auth: 'xkey' }, key)
+  const edit = await f.ready('readModels')
+  assert.match(JSON.stringify(edit), /401/)
+  assert.equal(f.requests[0].options.headers['x-api-key'], key)
+  assert.equal(f.records.size, 0)
+  assert.equal((await f.service.connections.list()).profiles.length, 0)
+  await f.tap('toggleManual')
+  await f.submit('saveConnection', { models: 'image-1\nimage-2' }, '')
+  await f.ready('review')
+  assert.equal(f.requests.length, 1)
+  const saved = await f.service.connections.resolve()
+  assert.equal(saved.key, key)
+  assert.equal(saved.p.name, '自定义站')
+  assert.deepEqual(saved.p.models, ['image-1', 'image-2'])
+})
+
+test('临时 Key 不进入变更补丁、模型名或其他站点，取消后不沿用', async (t) => {
+  const f = await fixture(t, { profile: null, send: () => Response.json({ data: [key, 'safe-id'] }) })
+  await f.tap('new')
+  await f.tap('preset')
+  const keyField = nodes(await f.view()).find((n) => n.bind?.startsWith('data.form.apiKey_'))
+  const change = await f.action('change')
+  const result = await f.invoke(change, { bind: keyField.bind, value: key })
+  assert.ok(!JSON.stringify(result).includes(key))
+  assert.ok(!result.some((e) => e.patch))
+  await f.submit('readModels', { base }, key)
+  assert.match(JSON.stringify(await f.ready('toggleModel')), /safe-id/)
+  await f.tap('discardModels')
+  assert.ok(!JSON.stringify(await f.view()).includes(keyField.bind))
+  await f.submit('readModels', { auth: 'google' }, '')
+  assert.match(JSON.stringify(await f.view()), /地址或鉴权已更改/)
+  await f.submit('readModels', { base: 'https://different.test/v1', auth: 'bearer' }, '')
+  assert.match(JSON.stringify(await f.view()), /地址或鉴权已更改/)
+  await f.tap('connections')
+  await f.tap('new')
+  await f.tap('preset')
+  await f.submit('readModels', { base }, '')
+  assert.match(JSON.stringify(await f.view()), /请填写 API Key/)
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.records.size, 0)
+})
+
+test('原生编辑留空保留原密钥，新密钥读取模型后才确认更换', async (t) => {
+  const f = await fixture(t, { send: () => Response.json({ data: ['example', 'new-id'] }) })
+  await f.tap('connections')
+  await f.tap('manage')
+  await f.tap('edit')
+  await f.submit('readModels', {}, '')
+  await f.ready('toggleModel')
+  assert.equal(f.requests[0].options.headers.Authorization, 'Bearer ' + key)
+  await f.tap('discardModels')
+  await f.submit('readModels', { base: 'https://new.test' }, 'sk-replacement')
+  await f.ready('toggleModel')
+  assert.equal(f.requests[1].url, 'https://new.test/v1/models')
+  assert.equal(f.requests[1].options.headers.Authorization, 'Bearer sk-replacement')
+  assert.equal((await f.service.connections.resolve()).key, key)
+  await f.tap('toggleModel', 1)
+  await f.tap('saveModels')
+  await f.ready('review')
+  const saved = await f.service.connections.resolve()
+  assert.equal(saved.key, 'sk-replacement')
+  assert.deepEqual(saved.p.models, ['example', 'new-id'])
+  assert.equal(f.records.size, 1)
+})
+
+test('添加页允许无需鉴权的站点和直接手填模型，未保存前不生成图片', async (t) => {
+  const f = await fixture(t, { profile: null, send: () => Response.json({ data: ['local-only'] }) })
+  await f.tap('new')
+  await f.tap('preset', Object.keys(providers).indexOf('relay'))
+  await f.submit('readModels', { base, auth: 'none' })
+  await f.ready('toggleModel')
+  assert.deepEqual(f.requests[0].options.headers, {})
+  await f.tap('toggleModel')
+  await f.tap('saveModels')
+  await f.ready('review')
+  assert.equal(f.records.size, 0)
+  assert.equal((await f.service.connections.resolve()).key, '')
+  await f.tap('connections')
+  await f.tap('new')
+  await f.tap('preset')
+  await f.tap('toggleManual')
+  await f.submit('saveConnection', { name: '手填', models: 'manual-image' }, key)
+  await f.ready('review')
+  assert.equal((await f.service.connections.resolve('手填')).key, key)
+  assert.equal(f.requests.length, 1)
 })
 
 test('万相等待中断后从历史续查，整个流程只发一次付费请求', async (t) => {

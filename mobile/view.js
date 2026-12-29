@@ -49,27 +49,36 @@ function profileList(s, config) {
     manage && actions(button(s, '添加连接', 'add', 'new')),
     !rows.length && empty('连接图片服务', '选择服务商，配置地址、模型和密钥。', 'link'),
     ...paged(s, rows),
-    manage && text('已有网页版连接可直接使用。如果原生设置没有密钥输入框，可在网页版「设置 → 图片创作 → 连接」添加。', true),
-    manage && actions(button(s, '插件设置', 'settings', 'plugins'), button(s, '网页版配置', 'globe', 'web')),
+    manage && text('添加连接时直接填写 API Key，可在保存前读取模型。', true),
   ]
 }
 
-function edit(s) {
+function edit(s, caps) {
   const p = { ...s.draft, ...s.editing }
   const preset = providers[p.kind]
   const venice = p.kind === 'venice'
   const native = venice || p.kind === 'grok'
+  const placeholder = s.pendingKey ? '已暂存，留空沿用或粘贴新 Key' :
+    p.hasKey ? '留空保留原 Key，换站请重填' : '粘贴图片服务的 API Key'
+  const alternatives = [
+    caps.features?.includes('files') && button(s, '从文件导入', 'file', 'pickKey'),
+    s.hasInbox && button(s, '使用待用密钥', 'link', 'useInbox'),
+  ].filter(Boolean)
   return [
     heading((p.id ? '编辑 · ' : '添加 · ') + preset.label),
-    text('下一步可绑定插件设置中填写的密钥，也可从文本文件导入。请勿将密钥粘贴到下方表单。', true),
     form(s, [
       field(s, 'name', '连接名称', 'textField', p.name, { required: true, maxLength: 60 }),
       field(s, 'base', 'API 前缀', 'textField', p.base, { required: true, maxLength: 600, placeholder: 'https://example.com/v1' }),
-      field(s, 'models', '模型 ID（每行一个，首个为默认）', 'textField', Array.isArray(p.models) ? p.models.join('\n') : p.models,
+      // Canvas 可以在本地切换鉴权，兼容面板依赖宿主重新取视图。密钥仅随表单提交。
+      (p.auth !== 'none' || s.scope?.compact) && {
+        type: 'textField', label: 'API Key（输入时可见）', placeholder,
+        bind: 'data.form.' + s.keyField, maxLength: 2000,
+      },
+      s.pendingKey && text('本次 Key 已暂存 5 分钟，离开连接流程即清除。', true),
+      s.manual && field(s, 'models', '模型 ID（每行一个，首个为默认）', 'textField',
+        Array.isArray(p.models) ? p.models.join('\n') : p.models,
         { multiline: true, maxLines: 4, maxLength: 1500, required: !venice,
-          placeholder: venice ? '留空自动读取文生图和编辑模型' : '请填写完整模型 ID' }),
-      !venice && text('保存后可从站点读取更多模型。', true),
-      p.id && !s.draft.replace && field(s, 'replace', '更换密钥', 'toggle', !!p.replace),
+          placeholder: venice ? '留空可读取公开目录' : '输入完整模型 ID' }),
       p.kind !== 'grok' && { type: 'collapsible', label: '鉴权与请求格式', children: [
         field(s, 'auth', '鉴权方式', 'select', p.auth, { options: [
           option('bearer', 'Bearer'), option('google', 'x-goog-api-key'), option('key', 'api-key'),
@@ -78,46 +87,33 @@ function edit(s) {
         !native && field(s, 'path', '固定请求路径（选填）', 'textField', p.path, { maxLength: 260 }),
         p.kind === 'relay' && field(s, 'edits', '编辑格式', 'segmented', p.edits, { options: ['multipart', 'json'] }),
       ].filter(Boolean) },
-    ], 'checkConnection', '核对连接'),
+    ], s.manual ? 'saveConnection' : 'readModels', s.manual ? '保存连接' : '读取模型列表'),
+    actions(button(s, s.manual ? '切换到读取模型' : '手动填写模型 ID', s.manual ? 'refresh' : 'edit', 'toggleManual')),
+    p.auth !== 'none' && !!alternatives.length && { type: 'collapsible', label: '其他密钥来源',
+      children: [text('可选择仅含 Key 的 .txt，内容会交给当前主机。请核对上面的 API 前缀。', true), actions(...alternatives)] },
   ]
 }
 
-function settings(s, caps) {
+function settings(s) {
   const p = s.draft
-  const binding = s.screen === 'bind'
-  const needsKey = binding && p.auth !== 'none' && p.replace
   return [
-    heading(binding ? '确认保存连接' : p.name),
+    heading(p.name),
     text(p.base + (p.path || '')),
     info([
       ['协议', providers[p.kind].label], ['鉴权', p.auth], ['模型', String(p.models.length) + ' 个'],
       ...(p.models.length ? [['首选', p.models[0]]] : []),
     ]),
-    binding && !needsKey && note(p.auth === 'none' ? '此连接不使用密钥。' : '保留该连接已保存的密钥。'),
-    needsKey && note(s.fileKey ? '已读取密钥。请在两分钟内核对域名并保存，原文件不会被删除。' :
-      s.expected ? '已找到待用密钥。请核对域名，确认后会将其绑定到上面的地址。' :
-        '请在插件设置里为图片创作写入 API Key，返回后点「刷新密钥」。也可用网页版直接添加连接。', 'warn'),
-    needsKey && actions(button(s, '插件设置', 'settings', 'plugins'), button(s, '刷新密钥', 'refresh', 'reloadKey'),
-      button(s, '网页版配置', 'globe', 'web')),
-    needsKey && caps.features?.includes('files') && !s.fileKey && {
-      type: 'collapsible', label: '从文件导入密钥', children: [
-        text('仅在信任当前引擎时使用。只选一份仅含 API Key 的 .txt，文件将交给当前主机，内容不会发给会话模型。', true),
-        actions(button(s, '选择密钥文件', 'file', 'pickKey')),
-      ],
-    },
-    binding && !p.models.length && text('将匿名读取 Venice 公开目录，选取首个生成和编辑模型。', true),
-    binding ? actions(button(s, '返回修改', 'edit', 'edit'), button(s, '确认保存', 'save', 'save')) :
-      actions(button(s, '编辑', 'edit', 'edit'), button(s, '读取模型', 'refresh', 'discover'),
-        button(s, '设为默认', 'star', 'default')),
-    !binding && actions(button(s, '使用此连接', 'palette', 'select', { id: p.id }),
+    actions(button(s, '编辑', 'edit', 'edit'), button(s, '读取模型', 'refresh', 'discover'),
+      button(s, '设为默认', 'star', 'default')),
+    actions(button(s, '使用此连接', 'palette', 'select', { id: p.id }),
       button(s, '删除连接', 'delete', 'askRemove')),
-    !binding && text('读取模型将访问上方站点。不会提交生成请求。', true),
+    text('读取模型将访问上方站点。不会提交生成请求。', true),
   ]
 }
 
 function models(s) {
   const catalog = s.screen === 'catalog'
-  const p = catalog ? s.draft : s.profile
+  const p = catalog ? s.candidate ?? s.draft : s.profile
   const choices = catalog ? s.catalog : p
   const models = choices.models.filter((m) => !s.filter || m.toLowerCase().includes(s.filter.toLowerCase()))
   const rows = models.map((m) => ({
@@ -127,8 +123,9 @@ function models(s) {
   }))
   return [
     heading(p.name + ' · ' + (catalog ? '选择要保存的模型' : '选择模型')),
-    catalog && actions(button(s, '保存选择 (' + s.selected.length + ')', 'save', 'saveModels'),
-      button(s, '取消', 'clear', 'discardModels')),
+    catalog && s.candidate && text(p.base + ' · 首个选中的模型将作为默认模型。', true),
+    catalog && actions(button(s, (s.candidate ? '保存连接' : '保存选择') + ' (' + s.selected.length + ')', 'save', 'saveModels'),
+      button(s, s.candidate ? '返回编辑' : '取消', 'clear', 'discardModels')),
     !catalog && actions(button(s, '切换连接', 'link', 'profiles')),
     choices.models.length > pageSize && form(s, [
       field(s, 'keyword', '筛选模型 · ' + models.length + '/' + choices.models.length,
@@ -269,7 +266,7 @@ function detail(s, caps, service, pic) {
 
 export function studioView(s, config, caps, service, pic) {
   const area = ['history', 'detail'].includes(s.screen) ? 'history' :
-    ['connections', 'new', 'manage', 'edit', 'bind', 'remove', 'catalog'].includes(s.screen) ? 'connections' : 'create'
+    ['connections', 'new', 'manage', 'edit', 'remove', 'catalog'].includes(s.screen) ? 'connections' : 'create'
   const nav = actions(...[['create', '创作', 'palette'], ['history', '历史', 'gallery'], ['connections', '连接', 'link']]
     .map(([id, label, icon]) => button(s, label, id === area ? 'check' : icon, id)))
   let body
@@ -281,8 +278,8 @@ export function studioView(s, config, caps, service, pic) {
       body = [heading('选择图片协议'), list(Object.entries(providers).map(([kind, p]) => ({
         title: p.label, subtitle: p.base || '自定义 API 前缀', icon: 'add', action: change(s, 'preset', { kind }),
       })))]; break
-    case 'edit': body = edit(s); break
-    case 'manage': case 'bind': body = settings(s, caps); break
+    case 'edit': body = edit(s, caps); break
+    case 'manage': body = settings(s); break
     case 'models': case 'catalog': body = models(s); break
     case 'history': body = history(s, service, pic); break
     case 'detail': body = detail(s, caps, service, pic); break

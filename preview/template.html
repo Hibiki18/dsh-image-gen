@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';img-src data: blob:;connect-src 'none';form-action 'none';base-uri 'none'">
+<link rel="icon" href="data:image/svg+xml;base64,@@icon@@">
+<title>图片创作 · DSH Go 交互预览</title>
+<style>@@css@@</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img width="34" height="34" src="data:image/svg+xml;base64,@@icon@@" alt=""><strong>图片创作</strong><span>DSH Go</span></div>
+  <div class="tools">
+    <button class="icon-button" id="open-settings" title="预览设置" data-icon="sliders"></button>
+    <div class="switch" id="modes" aria-label="布局模式">
+      <button data-mode="both" data-icon="compare" aria-pressed="true">并排对比</button>
+      <button data-mode="current" aria-pressed="false">兼容版</button>
+      <button data-mode="compact" aria-pressed="false">紧凑版</button>
+    </div>
+    <div class="utility">
+      <button id="reset" data-icon="reset" title="恢复屏幕尺寸、示例数据和初始页面"><span>重置</span></button>
+      <button class="icon-button" id="full" title="全屏预览" data-icon="expand"></button>
+    </div>
+  </div>
+</header>
+<aside id="controls">
+  <section>
+    <h2>预览场景</h2>
+    <nav id="scenes" aria-label="预览场景"></nav>
+  </section>
+  <section>
+    <h2>模拟设置</h2>
+    <label for="device">屏幕尺寸</label>
+    <div class="dropdown" data-icon="phone">
+      <select id="device">
+        <option value="366x800">截图比例 · 366 × 800</option>
+        <option value="320x693">小屏 · 320 × 693</option>
+        <option value="360x780">标准 · 360 × 780</option>
+        <option value="390x844">中屏 · 390 × 844</option>
+        <option value="412x915">大屏 · 412 × 915</option>
+        <option value="480x960">宽屏 · 480 × 960</option>
+      </select>
+    </div>
+    <label for="provider">图片连接</label>
+    <div class="dropdown" data-icon="layers"><select id="provider"></select></div>
+    <label>手机主题</label>
+    <div class="switch" id="themes" aria-label="手机主题">
+      <button data-theme="dark" data-icon="moon" aria-pressed="true">深色</button>
+      <button data-theme="light" data-icon="sun" aria-pressed="false">浅色</button>
+    </div>
+    <label for="font">字体大小 <output id="font-label">100%</output></label>
+    <input id="font" type="range" min="85" max="140" step="5" value="100">
+  </section>
+  <div class="offline" data-icon="shield"><div><b>离线模拟</b><small>不调用图片服务，不产生费用</small></div></div>
+</aside>
+<main>
+  <div id="stage" tabindex="0" aria-label="手机界面对照">
+    <div id="devices">
+      <section class="device" data-kind="current">
+        <div class="device-title"><strong>兼容版</strong><span>原生面板</span></div>
+      </section>
+      <section class="device" data-kind="compact">
+        <div class="device-title"><strong>紧凑版</strong><span>v@@version@@</span></div>
+      </section>
+    </div>
+  </div>
+  <footer>
+    <div class="sync" data-icon="link">同步操作，独立滚动</div>
+    <div class="zoom">
+      <button class="icon-button" id="minus" title="缩小预览" data-icon="minus"></button>
+      <button id="fit" title="切换适应窗口与原始尺寸"><span id="zoom-text">适应窗口</span></button>
+      <button class="icon-button" id="plus" title="放大预览" data-icon="add"></button>
+    </div>
+    <button id="explain" data-icon="info">预览说明</button>
+  </footer>
+</main>
+<template id="device-template">
+  <div class="bounds">
+    <div class="phone" data-theme="dark">
+      <div class="display">
+        <div class="statusbar" aria-hidden="true">
+          <b>14:55</b><span class="sys"><span data-icon="bluetooth"></span><span class="speed">0.80<br>KB/S</span>
+          <span class="cell">5G<i></i></span><span class="cell">5G<i></i></span><b class="battery">61</b></span>
+        </div>
+        <div class="appbar"><button class="go-back" data-icon="back" title="返回创作"></button>图片创作</div>
+        <div class="scroll" tabindex="0">
+          <div class="appcard">
+            <div class="app-title" data-icon="palette">图片创作</div>
+            <div class="plugin">
+              <div class="attribution" data-icon="plugin">插件内容</div>
+              <div class="content"></div>
+            </div>
+          </div>
+        </div>
+        <div class="systemkeys" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="overlay" hidden></div>
+      </div>
+    </div>
+  </div>
+  <div class="measurement"></div>
+</template>
+<dialog id="help">
+  <form method="dialog"><button class="icon-button" title="关闭" data-icon="close"></button></form>
+  <h3>如何使用预览</h3>
+  <p>两台手机共用一份模拟数据。任意一边切换模型、编辑提示词、选择图片或核对参数，另一边会同步。滚动和折叠互相独立。</p>
+  <p>左侧模拟原生兼容面板，右侧使用手机紧凑页的布局和控件。点击「生成结果」试用图片操作，在创作页展开「参数」可比较选项布局。</p>
+  <p>屏幕按逻辑像素计算。首屏数据来自当前网页的实际测量。字体、系统栏和弹窗是浏览器近似模拟，最终以 Android 真机显示为准。</p>
+  <p>生成只返回本地示例图。添加连接时输入 demo 即可试选模型，列表为内置示例，不会连接站点。请勿输入真实密钥。</p>
+</dialog>
+<div id="notice" role="status" hidden></div>
+<script>@@js@@</script>
+</body>
+</html>
