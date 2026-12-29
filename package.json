@@ -1,11 +1,13 @@
 {
   "name": "dsh-image-gen",
-  "version": "1.3.0",
+  "version": "1.5.0-beta.1",
   "private": true,
-  "description": "图片创作 · 在 DeepSeek Harness 侧边栏和会话里使用 Grok Imagine、GPT Image、MiniMax、Seedream、万相、Gemini、Venice 及兼容服务。",
+  "description": "图片创作 · 在 DeepSeek Harness 和 DSH Go 中使用 Grok Imagine、GPT Image、MiniMax、Seedream、万相、Gemini、Venice 及兼容服务。",
   "type": "module",
+  "engines": { "dsh": ">=0.3.0-rc.2 <0.4.0-0" },
   "exports": {
     ".": "./index.js",
+    "./package.json": "./package.json",
     "./client": "./client.js",
     "./icon": "./icon.svg"
   },
@@ -13,10 +15,12 @@
     "index.js",
     "client.js",
     "lib",
+    "mobile",
     "skills/imagegen/SKILL.md",
     "cordis.patch.yml",
     "icon.svg",
     "README.md",
+    "docs/DSH-Go.md",
     "docs/narrow.png",
     "docs/conversation.png",
     "docs/connection.png",
@@ -32,6 +36,30 @@
       "inject": []
     }
   },
+  "dshGo": {
+    "v": 1,
+    "title": { "zh": "图片创作", "en": "Image Studio" },
+    "icon": "palette",
+    "capabilities": ["files", "attach"],
+    "contributes": {
+      "composer.actions": [
+        {
+          "id": "create-image",
+          "label": { "zh": "生图", "en": "Draw" },
+          "icon": "generate-image",
+          "effect": { "type": "open", "page": "panel:studio" }
+        }
+      ],
+      "panels": [
+        {
+          "id": "studio",
+          "title": { "zh": "图片创作", "en": "Image Studio" },
+          "icon": "palette",
+          "placement": ["chat.panel", "session.tab", "features"]
+        }
+      ]
+    }
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.js",
@@ -42,6 +70,8 @@
   },
   "keywords": [
     "dsh-plugin",
+    "dsh-bundle",
+    "dsh-go",
     "image-generation",
     "seedream",
     "venice",
@@ -51,9 +81,15 @@
     "gpt-image"
   ],
   "dependencies": {
+    "@cf-wasm/photon": "0.4.2",
+    "@deepseek-ai/schemastery": "3.20.1",
+    "image-size": "2.4.0",
     "undici": "7.30.5"
   },
   "bundleDependencies": [
+    "@cf-wasm/photon",
+    "@deepseek-ai/schemastery",
+    "image-size",
     "undici"
   ]
 }

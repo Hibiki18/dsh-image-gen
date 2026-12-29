@@ -89,9 +89,10 @@ function History({ reuse, useImage }) {
             <Btn icon="trash" title="删除记录" className="ig-quiet" onClick={() => confirm(job.id)} />
           </div>
           <div className="ig-note">
-            {job.source === 'chat' ? '会话' : '侧栏'} · {new Date(job.time).toLocaleString()}
+            {job.source === 'chat' ? '会话' : job.source === 'mobile' ? 'DSH Go' : '侧栏'} · {new Date(job.time).toLocaleString()}
           </div>
           <p className="ig-summary">{job.opts.prompt}</p>
+          {job.pending && !job.task && <div className="ig-note">等待生成结果，请先核对服务端记录，勿重复提交。</div>}
           <ErrorLine error={job.error} />
           <JobDetails job={job} />
           <Gallery result={job} useImage={useImage} />

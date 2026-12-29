@@ -4,11 +4,12 @@
 
 <h1 align="center">DSH 图片创作</h1>
 
-<p align="center">在 DeepSeek Harness 的右侧栏生成和编辑图片，也可以让对话中的助手拟好提示词，由你确认后再生成。</p>
+<p align="center">在 DeepSeek Harness 侧栏或 DSH Go 手机面板生成、编辑图片，也可以让助手拟好提示词，由你确认后再生成。</p>
 
 <p align="center">
   <a href="https://github.com/Hibiki18/dsh-image-gen/releases"><strong>查看发布的安装包</strong></a> ·
-  <a href="#安装">安装</a> ·
+  <a href="docs/DSH-Go.md">Android 安装与使用</a> ·
+  <a href="#安装">桌面安装</a> ·
   <a href="#连接图片模型">连接图片模型</a> ·
   <a href="#在会话里生图">会话生图</a> ·
   <a href="#常见问题">常见问题</a>
@@ -24,6 +25,10 @@
 > **费用提示**　侧栏点击「生成」会直接提交。助手通过本插件发起的每次生成都需要单独批准。请先核对站点、模型和张数，费用由你选择的图片服务收取。
 
 ## 安装
+
+**Android 用户**请看 [DSH Go 使用说明](docs/DSH-Go.md)。在本机引擎的「设置 → 插件 → 已安装 → 从本地导入」中直接选择此版本的 `.tgz`，无需解压。打开聊天输入框上方的「生图」进入原生面板。手机和电脑使用各自的引擎时，连接和作品分别保存在两边。
+
+### 桌面和本机 Web
 
 面向 Windows 上的 DeepSeek Harness 桌面版及本机 Web 版，适配版本为 `0.3.0-rc.3`。安装包内已包含编译好的前端，无需单独安装 Node.js。使用前请准备图片服务的 API Key。
 
@@ -210,7 +215,7 @@ npm run build
 npm pack
 ```
 
-`lib/` 包含服务端逻辑和共享参数定义，`ui/` 是 React 源码，`client.js` 是 DSH 实际加载的构建产物。`npm pack` 会重新构建前端。
+`lib/` 包含服务端逻辑和共享参数定义，`ui/` 是 React 源码，`client.js` 是 DSH 实际加载的构建产物。`mobile/` 提供可选的 DSH Go 原生视图、凭据绑定、缩略图和会话媒体适配。`npm pack` 会重新构建前端。原生 SDK 联调方法见 [DSH Go 使用说明](docs/DSH-Go.md#开发验证)。
 
 [验证记录](https://github.com/Hibiki18/dsh-image-gen/blob/main/docs/验证记录.md) · [更多界面截图](https://github.com/Hibiki18/dsh-image-gen/tree/main/docs)
 
